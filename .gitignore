@@ -1,0 +1,7 @@
+# js/config.js is committed on purpose: it holds only the PUBLIC Supabase URL
+# and anon key (protected by Row Level Security). Never commit a service_role key.
+.env
+.env.local
+supabase/.temp/
+.DS_Store
+dist/

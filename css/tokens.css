@@ -1,0 +1,131 @@
+/* FairPicks design tokens — soft glass on warm beige, with olive and raspberry pink
+   Palette: beige #F5EDE3 (page) · olive #6B7F3A · raspberry pink #C2416B · dark olive ink
+   Surfaces are frosted, semi-transparent cream with a bright 1px edge; depth comes
+   from soft, low-contrast drop shadows rather than paired light/dark shadows. */
+
+:root {
+  /* Palette ------------------------------------------------------------- */
+  --beige-50: #f8efe4;
+  --beige-100: #f3e6d6;
+  --beige-200: #eeddc8;          /* base surface */
+  --beige-300: #e6d0b5;
+  --pink-200: #f4d3da;           /* selected / up next tint */
+  --pink-400: #d2587f;
+  --pink-500: #c2416b;           /* primary */
+  --pink-600: #ad3760;           /* hover, accent text */
+  --pink-700: #8f2b4f;           /* pressed */
+  --pink-900: #5e1832;           /* text on pink tint */
+  --olive-200: #d3dab3;          /* playing tint */
+  --olive-500: #6b7f3a;          /* olive accent */
+  --olive-700: #4c5c27;
+  --olive-900: #2e3818;          /* ink */
+  --amber-700: #8a5f0c;          /* reconnecting indicator only */
+
+  /* Semantic colors ----------------------------------------------------- */
+  --color-bg: #f5ede3;
+  --color-surface: rgba(255, 251, 246, 0.62);
+  --color-surface-solid: #fbf6f0;
+  --color-surface-soft: rgba(255, 255, 255, 0.5);
+  --glass-edge: rgba(255, 255, 255, 0.78);
+  --glass-line: rgba(120, 96, 64, 0.1);
+  --glass-blur: blur(18px) saturate(150%);
+  --color-text: var(--olive-900);
+  --color-text-muted: #4f5933;
+  --color-text-on-primary: #ffffff;
+  --color-primary-light: var(--pink-400);
+  --color-primary: var(--pink-500);
+  --color-primary-hover: var(--pink-600);
+  --color-primary-pressed: var(--pink-700);
+  --color-accent-text: var(--pink-600);
+  --color-olive: var(--olive-500);
+  --color-olive-soft: var(--olive-200);
+  --color-olive-ink: #24300c;
+  --color-pink-soft: var(--pink-200);
+  --color-pink-glass: rgba(244, 211, 218, 0.6);
+  --color-olive-glass: rgba(211, 218, 179, 0.55);
+  --color-pink-ink: var(--pink-900);
+  --color-border: rgba(46, 56, 24, 0.12);
+  --color-focus: var(--olive-900);
+  --color-danger: #9e1b32;
+  --color-warn-bg: #f3dfb0;
+  --color-warn-ink: var(--amber-700);
+  --color-error-bg: #f6dada;
+  --color-overlay: rgba(36, 44, 18, 0.45);
+
+  /* Status (always paired with a label + icon) */
+  --status-waiting-bg: rgba(255, 255, 255, 0.7);
+  --status-waiting-fg: var(--color-text-muted);
+  --status-selected-bg: var(--color-pink-soft);
+  --status-selected-fg: var(--color-pink-ink);
+  --status-playing-bg: var(--color-olive-soft);
+  --status-playing-fg: var(--color-olive-ink);
+  --status-paused-bg: rgba(46, 56, 24, 0.1);
+  --status-paused-fg: var(--color-text-muted);
+
+  /* Shadows (soft glass) -------------------------------------------------- */
+  --shadow-light: rgba(255, 255, 255, 0.9);
+  --shadow-dark: rgba(84, 66, 40, 0.28);
+  --shadow-raised-lg: 0 32px 64px -30px rgba(84, 66, 40, 0.38), 0 10px 24px -14px rgba(84, 66, 40, 0.14), inset 0 1px 0 var(--shadow-light);
+  --shadow-raised: 0 20px 40px -24px rgba(84, 66, 40, 0.36), 0 4px 12px -6px rgba(84, 66, 40, 0.1), inset 0 1px 0 var(--shadow-light);
+  --shadow-raised-sm: 0 10px 20px -12px rgba(84, 66, 40, 0.32), 0 1px 3px rgba(84, 66, 40, 0.06), inset 0 1px 0 var(--shadow-light);
+  --shadow-inset: inset 0 2px 5px rgba(84, 66, 40, 0.1), inset 0 0 0 1px var(--glass-line);
+  --shadow-inset-sm: inset 0 1px 3px rgba(84, 66, 40, 0.08), inset 0 0 0 1px var(--glass-line);
+  --shadow-primary: 0 16px 30px -14px rgba(194, 65, 107, 0.7), 0 4px 10px -4px rgba(143, 43, 79, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  --shadow-primary-pressed: inset 0 2px 6px rgba(70, 10, 32, 0.35), 0 4px 10px -6px rgba(143, 43, 79, 0.4);
+  --shadow-tint-raised: 0 10px 22px -14px rgba(170, 70, 100, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --shadow-tint-inset: inset 0 1px 3px rgba(170, 70, 100, 0.15), inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+
+  /* Typography ----------------------------------------------------------- */
+  --font-display: 'Sora', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Nunito Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.25rem;
+  --text-score: clamp(3rem, 9vw, 4.5rem);
+  --weight-regular: 400;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --weight-black: 800;
+  --leading: 1.5;
+
+  /* Spacing -------------------------------------------------------------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+
+  /* Radii ---------------------------------------------------------------- */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-xl: 32px;
+  --radius-pill: 999px;
+
+  /* Sizing & motion ------------------------------------------------------ */
+  --touch: 48px;
+  --touch-lg: 60px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur: 220ms;
+  --dur-reveal: 650ms;
+
+  /* Component states ----------------------------------------------------- */
+  --state-disabled-opacity: 0.5;
+  --focus-ring: 0 0 0 3px var(--color-bg), 0 0 0 6px var(--color-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-reveal: 0ms;
+  }
+}

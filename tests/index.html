@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>FairPicks — logic tests</title>
+  <style>
+    body { font: 15px/1.5 ui-monospace, Consolas, monospace; background: #f6e6ec; color: #3a1d33; padding: 24px; }
+    .pass { color: #1f6b45; } .fail { color: #a3123f; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>FairPicks logic tests</h1>
+  <div id="out" role="log"></div>
+  <script type="module">
+    import { run } from './queue.test.js';
+    const out = document.getElementById('out');
+    const result = await run((msg, cls) => {
+      const div = document.createElement('div');
+      div.className = cls; div.textContent = msg; out.append(div);
+    });
+    document.title = `${result.failed ? 'FAIL' : 'PASS'} — FairPicks tests`;
+    window.__testResult = result;
+  </script>
+</body>
+</html>

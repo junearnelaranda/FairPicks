@@ -1,0 +1,21 @@
+# Cloudflare Pages response headers for FairPicks.
+# "no-cache" = the browser may keep a copy but must check for a newer version
+# first, so organizers never get stuck on an old build after you redeploy.
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache
+
+/js/*
+  Cache-Control: no-cache
+
+/css/*
+  Cache-Control: no-cache
