@@ -7,7 +7,7 @@ import { prefs } from './ui/prefs.js';
 import { speak, stopSpeaking, voiceSupported } from './ui/voice.js';
 import { openDialog, toast } from './ui/dialogs.js';
 import * as C from './ui/components.js';
-import { parseNames, findDuplicates, announcementText, primaryAction } from './logic/queue.js';
+import { parseNames, findDuplicates, announcementText, busyIds, courtCount, matchOnCourt } from './logic/queue.js';
 import { formatDuration, plural } from './logic/format.js';
 
 const SAMPLE_PLAYERS = ['June', 'Mark', 'Larry', 'Emil', 'Priya', 'Diego', 'Sofia', 'Ken'];
@@ -19,11 +19,10 @@ export function startApp({ api }) {
     error: null,
     editingId: null,
     editValue: null,
-    scoringChoice: false,
-    scoringFor: null,
-    scoreDelta: { A: 0, B: 0 },
+    scoringChoice: {}, // match id → true/false, for previews on this device
+    scoreDelta: {}, // match id → { A, B } optimistic taps not yet confirmed
     revealId: null,
-    flash: null,
+    flash: {}, // court → message
     conn: 'live',
     user: null,
     sessions: [],
@@ -142,7 +141,7 @@ export function startApp({ api }) {
     store.clear();
     sessionId = id;
     ui.error = null;
-    ui.flash = null;
+    ui.flash = {};
     ui.editingId = null;
     const snapshot = await api.getState(id);
     store.apply(snapshot);
@@ -220,7 +219,7 @@ export function startApp({ api }) {
     } catch (e) {
       const retry = e.retryable !== false ? () => perform(key, fn, opts) : null;
       if (opts.inline) {
-        ui.error = { title: opts.errorTitle || 'Couldn’t save', message: e.message, retry };
+        ui.error = { title: opts.errorTitle || 'Couldn’t save', message: e.message, retry, court: opts.court || 1 };
       } else {
         toast(e.message, { type: 'error', action: retry ? { label: 'Retry', onClick: retry } : undefined });
       }
@@ -235,81 +234,91 @@ export function startApp({ api }) {
   }
 
   const state = () => store.get();
+  const onCourt = (court) => matchOnCourt(state()?.open_matches, court);
+  const courtLabel = (court) => (courtCount(state()?.session) > 1 ? `Court ${court}: ` : '');
 
-  async function pick() {
-    await perform('pick', () => api.pick(sessionId), {
+  async function pick(court) {
+    await perform(`pick:${court}`, () => api.pick(sessionId, court), {
       inline: true,
+      court,
       errorTitle: 'Couldn’t pick the next match',
       onSuccess: (res) => {
-        ui.flash = null;
+        ui.flash[court] = null;
         if (res.result?.match_id) ui.revealId = res.result.match_id;
         else if (res.result?.needed) toast(`${plural(res.result.needed, 'more player')} needed.`);
       },
     });
   }
 
-  async function startMatch() {
-    const m = state().open_match;
+  async function startMatch(court) {
+    const m = onCourt(court);
     if (!m || m.status !== 'selected') return;
     stopSpeaking();
-    await perform('start', () => api.start(m.id, ui.scoringChoice), {
+    const scoring = ui.scoringChoice[m.id] ?? !!state().session.scoring_default;
+    await perform(`start:${court}`, () => api.start(m.id, scoring), {
       inline: true,
+      court,
       errorTitle: 'The match hasn’t started yet',
       onSuccess: () => {
-        ui.flash = null;
+        ui.flash[court] = null;
         ui.revealId = null;
-        ui.scoreDelta = { A: 0, B: 0 };
+        delete ui.scoringChoice[m.id];
+        ui.scoreDelta[m.id] = { A: 0, B: 0 };
       },
     });
   }
 
-  async function endMatch() {
-    const m = state().open_match;
+  async function endMatch(court) {
+    const m = onCourt(court);
     if (!m || m.status !== 'active') return;
-    const ended = { id: m.id, number: m.match_number };
-    await perform('end', () => api.end(ended.id), {
+    const ended = { id: m.id, number: m.match_number, court };
+    await perform(`end:${court}`, () => api.end(ended.id), {
       inline: true,
+      court,
       errorTitle: 'Match not saved yet — nothing has changed',
       onSuccess: (res) => afterEnd(res.result, ended),
     });
   }
 
   function afterEnd(result, ended) {
-    const s = state();
+    const court = ended.court;
+    delete ui.scoreDelta[ended.id];
     const saved =
       result.status === 'already_ended'
         ? `Match ${ended.number} was already saved.`
         : `Match ${ended.number} saved · ${formatDuration(result.duration_seconds)}.`;
-    if (result.next_match_id && s.open_match?.id === result.next_match_id) {
-      ui.flash = saved;
+    const next = onCourt(court);
+    if (result.next_match_id && next?.id === result.next_match_id) {
+      ui.flash[court] = saved;
       ui.revealId = result.next_match_id;
       // Announce once per device per lineup — realtime updates never speak.
       if (prefs.markAnnounced(result.next_match_id) && prefs.get('voice')) {
-        speak(announcementText(s.open_match));
+        speak(`${courtLabel(court)}${announcementText(next)}`);
       }
     } else {
       const needed = Number(result.needed) || 0;
-      ui.flash = needed ? `${saved} Waiting for ${plural(needed, 'more player')}.` : saved;
+      ui.flash[court] = needed ? `${saved} Waiting for ${plural(needed, 'more player')}.` : saved;
     }
     render();
   }
 
-  async function scoreTap(team, delta) {
-    const m = state().open_match;
+  async function scoreTap(court, team, delta) {
+    const m = onCourt(court);
     if (!m || m.status !== 'active' || !m.scoring_enabled) return;
     const key = team === 'A' ? 'score_a' : 'score_b';
-    if ((m[key] ?? 0) + ui.scoreDelta[team] + delta < 0) return;
-    ui.scoreDelta[team] += delta; // optimistic; corrected by server state
+    const d = (ui.scoreDelta[m.id] ||= { A: 0, B: 0 });
+    if ((m[key] ?? 0) + d[team] + delta < 0) return;
+    d[team] += delta; // optimistic; corrected by server state
     render();
     try {
       const res = await api.adjustScore(m.id, team, delta);
-      ui.scoreDelta[team] -= delta;
+      d[team] -= delta;
       store.apply(res.state);
     } catch (e) {
-      ui.scoreDelta[team] -= delta;
+      d[team] -= delta;
       toast(`Score not saved: ${e.message}`, {
         type: 'error',
-        action: { label: 'Retry', onClick: () => scoreTap(team, delta) },
+        action: { label: 'Retry', onClick: () => scoreTap(court, team, delta) },
       });
       render();
     }
@@ -405,13 +414,13 @@ export function startApp({ api }) {
 
   async function removeAllPlayers() {
     const s = state();
-    const busy = new Set((s.open_match?.players || []).map((p) => p.session_player_id));
+    const busy = busyIds(s.open_matches);
     const count = s.players.filter((p) => !busy.has(p.id)).length;
     if (!count) return;
     const { confirmed } = await openDialog({
       title: `Remove ${plural(count, 'player')}?`,
       body: busy.size
-        ? 'Everyone waiting or paused leaves the line. Players in the current match stay until it ends. Match history is kept.'
+        ? 'Everyone waiting or paused leaves the line. Players in a current match stay until it ends. Match history is kept.'
         : 'Everyone leaves the line. Match history is kept, and you can add players again any time.',
       confirmLabel: 'Remove all',
       danger: true,
@@ -463,7 +472,7 @@ export function startApp({ api }) {
     stopSpeaking();
     const res = await perform('reset', () => api.reset(sessionId, checked));
     if (res) {
-      ui.flash = null;
+      ui.flash = {};
       ui.error = null;
       toast('Session reset.');
     }
@@ -480,36 +489,55 @@ export function startApp({ api }) {
   function onClick(e) {
     const btn = e.target.closest('[data-action]');
     if (!btn || btn.disabled || btn.type === 'radio') return;
-    const [action, a, b] = btn.dataset.action.split(':');
+    const [action, a, b, c] = btn.dataset.action.split(':');
     const s = state();
     switch (action) {
       case 'primary': {
         if (a === 'add') {
           $('#players-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
           setTimeout(() => (($('#bulk').hidden ? $('#name-input') : $('#bulk-input')).focus()), 250);
-        } else if (a === 'pick') pick();
-        else if (a === 'start') startMatch();
-        else if (a === 'end') endMatch();
+        } else if (a === 'pick') pick(Number(b) || 1);
+        else if (a === 'start') startMatch(Number(b) || 1);
+        else if (a === 'end') endMatch(Number(b) || 1);
         break;
       }
-      case 'cancel':
-        if (s.open_match) {
+      case 'cancel': {
+        const court = Number(a) || 1;
+        const m = onCourt(court);
+        if (m) {
           stopSpeaking();
-          perform('cancel', () => api.cancel(s.open_match.id), {
+          perform(`cancel:${court}`, () => api.cancel(m.id), {
             onSuccess: () => {
-              ui.flash = null;
+              ui.flash[court] = null;
               ui.revealId = null;
             },
           });
         }
         break;
+      }
+      case 'pass': {
+        // a = passing player, b = court. Only before the match starts.
+        const court = Number(b) || 1;
+        const m = onCourt(court);
+        if (!m || m.status !== 'selected') break;
+        stopSpeaking();
+        perform(`pass:${a}`, () => api.passPlayer(m.id, a), {
+          onSuccess: (res) => {
+            const r = res.result || {};
+            ui.flash[court] = `${r.passed} passed and stays first in line. ${r.replacement} plays instead.`;
+            ui.revealId = m.id;
+          },
+        });
+        break;
+      }
       case 'undo':
         perform('undo', () => api.undo(sessionId), {
           onSuccess: (res) => {
             stopSpeaking();
-            ui.flash = null;
-            const m = state().open_match;
-            toast(m ? `Match ${m.match_number} is back on court. Queue and stats restored.` : 'Undone.');
+            const court = res.result?.court || 1;
+            ui.flash[court] = null;
+            const m = onCourt(court);
+            toast(m ? `Match ${m.match_number} is back on ${courtCount(state().session) > 1 ? `Court ${court}` : 'court'}. Queue and stats restored.` : 'Undone.');
             if (res.result?.reopened_match_id) ui.revealId = null;
           },
         });
@@ -521,12 +549,15 @@ export function startApp({ api }) {
         ui.error = null;
         render();
         break;
-      case 'speak':
-        if (s.open_match) speak(announcementText(s.open_match));
+      case 'speak': {
+        const court = Number(a) || 1;
+        const m = onCourt(court);
+        if (m) speak(`${courtLabel(court)}${announcementText(m)}`);
         if (!voiceSupported) toast('Voice announcements are not supported in this browser.');
         break;
+      }
       case 'score':
-        scoreTap(a, Number(b));
+        scoreTap(Number(c) || 1, a, Number(b));
         break;
       case 'sample': {
         const have = new Set(s.players.map((p) => p.name.toLowerCase()));
@@ -612,8 +643,13 @@ export function startApp({ api }) {
           if (res.result?.match_id) ui.revealId = res.result.match_id;
         },
       });
-    } else if (t.name === 'scoring') {
-      ui.scoringChoice = t.value === 'on';
+    } else if (t.name === 'courts' && t.dataset.action === 'courts') {
+      const n = Number(t.value);
+      perform('courts', () => api.setCourts(sessionId, n), {
+        onSuccess: () => toast(n > 1 ? 'Two courts — both share one waiting line.' : 'One court.'),
+      });
+    } else if (t.dataset.action === 'scoring' && t.dataset.match) {
+      ui.scoringChoice[t.dataset.match] = t.value === 'on';
       render();
     } else if (t.id === 'session-select') {
       if (t.value === '__new') newSession();
@@ -737,12 +773,6 @@ export function startApp({ api }) {
     const s = state();
     if (!s) return;
 
-    // New preview → default scoring choice from the session.
-    const m = s.open_match;
-    if (m?.status === 'selected' && ui.scoringFor !== m.id) {
-      ui.scoringFor = m.id;
-      ui.scoringChoice = !!s.session.scoring_default;
-    }
     if (ui.editingId && !s.players.some((p) => p.id === ui.editingId)) ui.editingId = null;
 
     // Preserve focus across re-renders.
@@ -752,17 +782,25 @@ export function startApp({ api }) {
 
     renderHeader();
     setHTML($('#summary'), C.summary(s));
-    setHTML($('#court'), C.courtCard(s, ui));
+    const courts = s.players.length ? courtCount(s.session) : 1;
+    $('#courts').className = `courts courts--${courts}`;
+    $('#main').classList.toggle('layout--multi', courts > 1);
+    setHTML($('#courts'), C.courtCards(s, ui));
+    setHTML($('#court-count'), C.courtsSelector(s, ui));
     setHTML($('#format'), C.formatSelector(s, ui));
     setHTML($('#queue'), C.queueList(s, ui));
     setHTML($('#stats'), C.participation(s));
     setHTML($('#history'), C.history(s, ui));
     $('#history-count').textContent = s.history.length;
 
-    const action = primaryAction({ players: s.players, openMatch: m, format: s.session.upcoming_format });
+    // Phones: one court keeps its main button in a bottom dock. With two
+    // courts each card keeps its own button, so the dock is not used.
+    const action = C.courtAction(s, 1);
     setHTML(
       $('#dock'),
-      `${action.needed ? `<p class="dock__note">${plural(action.needed, 'more player')} needed</p>` : ''}${C.primaryButton(s, ui)}`,
+      courts > 1
+        ? ''
+        : `${action.needed ? `<p class="dock__note">${plural(action.needed, 'more player')} needed</p>` : ''}${C.primaryButton(s, ui, 1)}`,
     );
 
     if (ui.revealId && !ui.revealTimer) {

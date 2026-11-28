@@ -31,11 +31,14 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
   }
   const sessionPlayers = (id) => db.players.filter((p) => p.session_id === id);
   const sessionMatches = (id) => db.matches.filter((m) => m.session_id === id);
-  const openMatch = (id) => sessionMatches(id).find((m) => m.status === 'selected' || m.status === 'active');
+  const openMatches = (id) =>
+    sessionMatches(id)
+      .filter((m) => m.status === 'selected' || m.status === 'active')
+      .sort((a, b) => a.court - b.court);
+  const openOnCourt = (id, court) => openMatches(id).find((m) => m.court === court);
   const nextPos = (id) => Math.max(0, ...sessionPlayers(id).map((p) => p.queue_position)) + 1;
   const isBusy = (sp) => {
-    const m = openMatch(sp.session_id);
-    return !!m && m.players.some((x) => x.session_player_id === sp.id);
+    return openMatches(sp.session_id).some((m) => m.players.some((x) => x.session_player_id === sp.id));
   };
 
   function touch(id) {
@@ -58,10 +61,26 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
     };
   }
 
+  // Mirrors fp_undoable_match: the most recently ended match, if its court is
+  // in use and free of an active match, and none of its players are now in a
+  // match on another court.
+  function undoable(id) {
+    const s = sess(id);
+    const last = sessionMatches(id)
+      .filter((m) => m.status === 'finished')
+      .sort((a, b) => b.ended_at.localeCompare(a.ended_at) || b.match_number - a.match_number)[0];
+    if (!last || last.court > s.court_count) return null;
+    const open = openMatches(id);
+    if (open.some((m) => m.court === last.court && m.status === 'active')) return null;
+    const ids = new Set(last.players.map((p) => p.session_player_id));
+    if (open.some((m) => m.court !== last.court && m.players.some((p) => ids.has(p.session_player_id)))) return null;
+    return last;
+  }
+
   function state(id) {
     const s = sess(id);
     const ms = sessionMatches(id);
-    const open = openMatch(id);
+    const open = openMatches(id);
     const finished = ms.filter((m) => m.status === 'finished').sort((a, b) => b.match_number - a.match_number);
     return clone({
       server_now: iso(),
@@ -69,26 +88,28 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
       players: sessionPlayers(id)
         .filter((p) => p.status !== 'removed')
         .sort((a, b) => a.queue_position - b.queue_position),
-      open_match: open ? matchJson(open) : null,
+      open_matches: open.map(matchJson),
+      open_match: open[0] ? matchJson(open[0]) : null,
       history: finished.map(matchJson),
       has_started: ms.some((m) => m.status !== 'selected'),
-      undoable_match_id: ms.some((m) => m.status === 'active') ? null : finished[0]?.id ?? null,
+      undoable_match_id: undoable(id)?.id ?? null,
     });
   }
 
   const reply = (id, result = {}) => ({ state: state(id), result });
 
-  function selectNext(id, source) {
+  function selectNext(id, source, court = 1) {
     const s = sess(id);
     const need = playersRequired(s.upcoming_format);
-    const ids = selectNextIds(sessionPlayers(id), null, s.upcoming_format);
-    if (ids.length < need) return { match_id: null, needed: need - ids.length, format: s.upcoming_format };
+    const ids = selectNextIds(sessionPlayers(id), openMatches(id), s.upcoming_format);
+    if (ids.length < need) return { match_id: null, needed: need - ids.length, format: s.upcoming_format, court };
     const history = sessionMatches(id).filter((m) => m.status !== 'selected');
     const teams = assignTeams(ids, teammateCounter(history), rng);
     const m = {
       id: uid('match'),
       session_id: id,
       match_number: Math.max(0, ...sessionMatches(id).map((x) => x.match_number)) + 1,
+      court,
       format: s.upcoming_format,
       status: 'selected',
       source,
@@ -112,7 +133,7 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
         }),
       );
     db.matches.push(m);
-    return { match_id: m.id, needed: 0, format: s.upcoming_format };
+    return { match_id: m.id, needed: 0, format: s.upcoming_format, court };
   }
 
   function getMatch(id) {
@@ -172,6 +193,7 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
         id: uid('session'),
         name: cleanName(name) || 'Open Play',
         upcoming_format: 'doubles',
+        court_count: 1,
         scoring_default: false,
         version: 0,
         created_at: iso(),
@@ -269,25 +291,44 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
       return reply(id);
     }),
 
+    setCourts: op('setCourts', (id, count) => {
+      const s = sess(id);
+      if (![1, 2].includes(count)) throw new Error('Choose 1 or 2 courts.');
+      if (s.court_count === count) return reply(id);
+      if (count < s.court_count) {
+        const high = sessionMatches(id).filter((m) => m.court > count && m.status !== 'finished');
+        if (high.some((m) => m.status === 'active'))
+          throw new Error('A match is being played on Court 2. End it before switching to 1 court.');
+        db.matches = db.matches.filter((m) => !high.includes(m));
+      }
+      s.court_count = count;
+      touch(id);
+      return reply(id);
+    }),
+
     setFormat: op('setFormat', (id, format) => {
       const s = sess(id);
       let result = {};
       if (s.upcoming_format !== format) {
         s.upcoming_format = format;
-        const preview = sessionMatches(id).find((m) => m.status === 'selected');
-        if (preview) {
-          db.matches.splice(db.matches.indexOf(preview), 1);
-          result = selectNext(id, preview.source);
+        // Re-pick every preview in the new format, Court 1 first.
+        const previews = openMatches(id).filter((m) => m.status === 'selected');
+        db.matches = db.matches.filter((m) => !previews.includes(m));
+        for (const p of previews) {
+          const r = selectNext(id, p.source, p.court);
+          if (!result.court) result = r;
         }
         touch(id);
       }
       return reply(id, result);
     }),
 
-    pick: op('pick', (id) => {
-      const open = openMatch(id);
-      if (open) return reply(id, { match_id: open.id, needed: 0, already_open: true });
-      const result = selectNext(id, 'manual');
+    pick: op('pick', (id, court = 1) => {
+      if (court < 1 || court > sess(id).court_count)
+        throw new Error(`This session has only ${sess(id).court_count} court(s).`);
+      const open = openOnCourt(id, court);
+      if (open) return reply(id, { match_id: open.id, needed: 0, already_open: true, court });
+      const result = selectNext(id, 'manual', court);
       if (result.match_id) touch(id);
       return reply(id, result);
     }),
@@ -298,6 +339,22 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
       db.matches.splice(db.matches.indexOf(m), 1);
       touch(m.session_id);
       return reply(m.session_id);
+    }),
+
+    passPlayer: op('passPlayer', (matchId, spId) => {
+      const m = getMatch(matchId);
+      if (m.status !== 'selected') throw new Error('The match has started. Players can only pass before Start Match.');
+      const slot = m.players.find((p) => p.session_player_id === spId);
+      if (!slot) throw new Error('That player is not in this match any more. Refreshing…');
+      const subId = selectNextIds(sessionPlayers(m.session_id), openMatches(m.session_id), 'singles')[0];
+      if (!subId)
+        throw new Error('No one else is waiting to take their place. Add a player or cancel the selection.');
+      const sub = db.players.find((p) => p.id === subId);
+      const passer = db.players.find((p) => p.id === spId);
+      // Passer keeps their queue position; the substitute takes the exact spot.
+      Object.assign(slot, { session_player_id: sub.id, player_name: sub.name });
+      touch(m.session_id);
+      return reply(m.session_id, { passed: passer.name, replacement: sub.name, court: m.court });
     }),
 
     start: op('start', (matchId, scoring) => {
@@ -326,10 +383,11 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
     end: op('end', (matchId) => {
       const m = getMatch(matchId);
       if (m.status === 'finished') {
-        const open = openMatch(m.session_id);
+        const open = openOnCourt(m.session_id, m.court);
         return reply(m.session_id, {
           status: 'already_ended',
           ended_match_id: m.id,
+          court: m.court,
           next_match_id: open?.id ?? null,
           needed: 0,
         });
@@ -349,11 +407,15 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
       m.duration_seconds = duration;
       const rotated = rotateToBack(sps, ids, duration);
       rotated.forEach((r) => Object.assign(db.players.find((p) => p.id === r.id), r));
-      const next = selectNext(m.session_id, 'auto');
+      const next =
+        m.court <= sess(m.session_id).court_count
+          ? selectNext(m.session_id, 'auto', m.court)
+          : { match_id: null, needed: 0 };
       touch(m.session_id);
       return reply(m.session_id, {
         status: 'ended',
         ended_match_id: m.id,
+        court: m.court,
         duration_seconds: duration,
         next_match_id: next.match_id,
         needed: next.needed,
@@ -361,15 +423,20 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
     }),
 
     undo: op('undo', (id) => {
-      const ms = sessionMatches(id);
-      if (ms.some((m) => m.status === 'active')) throw new Error('Undo is only available before the next match starts.');
-      const last = ms.filter((m) => m.status === 'finished').sort((a, b) => b.match_number - a.match_number)[0];
-      if (!last?.undo_snapshot) throw new Error('There is no finished match to undo.');
-      db.matches = db.matches.filter((m) => !(m.session_id === id && m.status === 'selected'));
+      const last = undoable(id);
+      if (!last) {
+        if (sessionMatches(id).some((m) => m.status === 'finished'))
+          throw new Error('Undo is only available before the next match starts on that court.');
+        throw new Error('There is no finished match to undo.');
+      }
+      if (!last.undo_snapshot) throw new Error('There is no finished match to undo.');
+      db.matches = db.matches.filter(
+        (m) => !(m.session_id === id && m.court === last.court && m.status === 'selected'),
+      );
       last.undo_snapshot.forEach((snap) => Object.assign(db.players.find((p) => p.id === snap.id), snap));
       Object.assign(last, { status: 'active', ended_at: null, duration_seconds: null, undo_snapshot: null });
       touch(id);
-      return reply(id, { reopened_match_id: last.id });
+      return reply(id, { reopened_match_id: last.id, court: last.court });
     }),
 
     reset: op('reset', (id, removePlayers) => {

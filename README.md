@@ -1,6 +1,6 @@
 # FairPicks  — Everyone gets a turn
 
-FairPicks helps pickleball organizers decide who plays next on one court. Players wait in one line. The first players in line play next, and after a match they go to the back of the line. Singles (1v1) and doubles (2v2) use the same line.
+FairPicks helps pickleball organizers decide who plays next on one or two courts. Players wait in one line. The first players in line play next, and after a match they go to the back of the line. Singles (1v1) and doubles (2v2) use the same line.
 
 > Players waiting first play next. After playing, they return to the back of the line.
 
@@ -21,6 +21,8 @@ Open **SQL Editor** in the Supabase dashboard. Paste in each of these files, **i
 2. `supabase/migrations/20261128000002_rls.sql`: Row Level Security, grants, realtime
 3. `supabase/migrations/20261128000003_functions.sql`: safe match operations
 4. `supabase/migrations/20261128000004_remove_all_players.sql`: the "Remove all" action
+5. `supabase/migrations/20261128000005_two_courts.sql`: 1 or 2 courts per session
+6. `supabase/migrations/20261128000006_pass_player.sql`: the "Pass" action
 
 *(If you use the Supabase CLI, `supabase link` then `supabase db push` runs the same files.)*
 
@@ -91,10 +93,19 @@ To publish changes, run the build script again, open the project, choose **Creat
 - **Pick** takes the first 2 (singles) or 4 (doubles) available players. It never draws at random from the whole roster.
 - Sides and teams are randomized. In doubles, FairPicks picks the team split that repeats past teammates the least. This changes *teams*, never *who* plays.
 - After a match, its players go to the back of the line in their original relative order. Winners and losers rotate the same way.
+- **Pass:** on a match preview, tap **Pass** next to a player who wants to sit this one out. The next player in line takes that exact spot, and the passing player stays first in line, so they are called for the very next match. No stats change. Pass works only before **Start Match**. To sit out longer, use Pause.
 - Paused players are skipped. A resumed player joins the end of the line. New players also join the end.
 - A preview doesn't change the line or anyone's stats. Cancel puts everything back exactly as it was.
 - Switching Singles/Doubles changes only the *next* match. The line and any match on court stay the same. If a preview is showing, it is re-picked in the new format.
 - Ending a started match counts as a turn, whatever the score or duration. Court time is tracked for transparency.
+
+### Two courts
+- Choose **1 court** or **2 courts** at the top of *Players & line*. Each court gets its own card with its own Pick, Start, End and scoring.
+- Both courts share **one waiting line**. Whoever has waited longest plays on the next court that opens, so the fairness rule is the same as with one court.
+- Ending a match re-fills only the court that just opened. The other court keeps playing.
+- Singles/Doubles applies to every court. Switching re-picks any previews, Court 1 first.
+- Undo reopens the most recently ended match on its own court. It is not offered once one of its players has been picked for the other court.
+- Going back to 1 court drops a Court 2 preview, but is refused while a match is being played on Court 2.
 
 ### Scoring
 Choose **With Scoring** or **Without Scoring** before each match. Scores never go below zero. Without scoring, the match stores empty scores and shows "No scoring used". It is never treated as 0–0. You can end a match at any time, with no winner or target score required.
@@ -112,7 +123,7 @@ After **End Match & Announce Next**, the next lineup appears on screen, for exam
 ## Reliability and security design
 
 - **All writes go through database functions** (`supabase.rpc`). Organizers can only `SELECT` tables directly. Each function checks the caller owns the session, locks the session row (`FOR UPDATE`), does its work in one transaction, and returns the new state.
-- **One court, no conflicts:** a partial unique index allows only one previewed or active match per session. Two devices pressing Pick or Start at the same moment can't create conflicting assignments.
+- **One match per court, no conflicts:** a partial unique index allows only one previewed or active match per court. Two devices pressing Pick or Start at the same moment can't create conflicting assignments.
 - **End match is idempotent:** finishing, updating stats, rotating the line and picking the next lineup happen in one transaction. A repeated click or a retry after a dropped connection returns "already ended" and changes nothing.
 - **Failure handling:** if a save fails, the match stays on screen unchanged, an error explains what happened, and **Retry** is offered. Nothing is half-saved.
 - **No stale overwrites:** every change increments `club_sessions.version`. The app ignores any snapshot older than the one it is showing.

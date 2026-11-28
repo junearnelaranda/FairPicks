@@ -14,6 +14,8 @@ import {
   teamNames,
   announcementText,
   primaryAction,
+  courtCount,
+  matchOnCourt,
 } from '../logic/queue.js';
 import { formatDuration, formatCourtTime, formatClock, plural } from '../logic/format.js';
 
@@ -35,18 +37,24 @@ export function statusBadge(display) {
 // ---------------------------------------------------------------------------
 // Primary action button (used in the court card and the mobile dock)
 // ---------------------------------------------------------------------------
-export function primaryButton(state, ui, { id = '' } = {}) {
-  const action = primaryAction({
+export function courtAction(state, court = 1) {
+  return primaryAction({
     players: state.players,
-    openMatch: state.open_match,
+    openMatch: matchOnCourt(state.open_matches, court),
+    openMatches: state.open_matches,
     format: state.session.upcoming_format,
   });
+}
+
+export function primaryButton(state, ui, court = 1, { id = '' } = {}) {
+  const action = courtAction(state, court);
+  const key = `${action.key}:${court}`;
   const icon = { add: 'plus', pick: 'users', start: 'play', end: 'megaphone' }[action.key];
-  const label = ui.pending.has(action.key)
+  const label = ui.pending.has(key)
     ? { add: 'Adding…', pick: 'Picking…', start: 'Starting…', end: 'Saving…' }[action.key]
     : action.label;
-  return `<button ${id ? `id="${id}"` : ''} class="btn btn--primary btn--xl" data-action="primary:${action.key}" ${busyAttrs(ui, action.key)}>
-      ${spinner(ui, action.key) || icons[icon](20)}<span>${esc(label)}</span>
+  return `<button ${id ? `id="${id}"` : ''} class="btn btn--primary btn--xl" data-action="primary:${key}" ${busyAttrs(ui, key)}>
+      ${spinner(ui, key) || icons[icon](20)}<span>${esc(label)}</span>
     </button>`;
 }
 
@@ -54,7 +62,7 @@ export function primaryButton(state, ui, { id = '' } = {}) {
 // Summary chips
 // ---------------------------------------------------------------------------
 export function summary(state) {
-  const roster = deriveRoster(state.players, state.open_match);
+  const roster = deriveRoster(state.players, state.open_matches);
   const waiting = roster.filter((p) => p.display === 'waiting').length;
   const items = [
     ['users', 'Total players', state.players.length],
@@ -92,26 +100,60 @@ export function formatSelector(state, ui) {
 }
 
 // ---------------------------------------------------------------------------
+// Courts selector (1 or 2 courts, sharing one waiting line)
+// ---------------------------------------------------------------------------
+export function courtsSelector(state, ui) {
+  const current = courtCount(state.session);
+  const disabled = ui.pending.has('courts') ? 'disabled' : '';
+  return `<fieldset class="segmented" ${disabled}>
+      <legend class="sr-only">Number of courts</legend>
+      ${[1, 2]
+        .map(
+          (n) => `<label class="segmented__option">
+            <input type="radio" name="courts" value="${n}" ${n === current ? 'checked' : ''} data-action="courts" />
+            <span><strong>${n} court${n > 1 ? 's' : ''}</strong></span>
+          </label>`,
+        )
+        .join('')}
+    </fieldset>`;
+}
+
+// ---------------------------------------------------------------------------
 // Team display
 // ---------------------------------------------------------------------------
-function teamBlock(match, team, { scoring, ui }) {
+function teamBlock(match, team, { scoring, ui, court, pass = false }) {
   const names = teamNames(match)[team];
   const label = match.format === 'singles' ? `Player ${team}` : `Team ${team}`;
   let score = '';
   if (scoring) {
     const key = team === 'A' ? 'score_a' : 'score_b';
-    const shown = Math.max(0, (match[key] ?? 0) + (ui.scoreDelta[team] || 0));
+    const shown = Math.max(0, (match[key] ?? 0) + (ui.scoreDelta[match.id]?.[team] || 0));
     score = `<div class="score" aria-live="polite">
         <span class="score__value" aria-label="${label} score">${shown}</span>
         <div class="score__controls">
-          <button class="btn btn--icon btn--score" data-action="score:${team}:1" aria-label="Add a point to ${esc(label)}">${icons.plus(22)}</button>
-          <button class="btn btn--icon btn--quiet" data-action="score:${team}:-1" aria-label="Remove a point from ${esc(label)}" ${shown <= 0 ? 'disabled' : ''}>${icons.minus(18)}</button>
+          <button class="btn btn--icon btn--score" data-action="score:${team}:1:${court}" aria-label="Add a point to ${esc(label)}">${icons.plus(22)}</button>
+          <button class="btn btn--icon btn--quiet" data-action="score:${team}:-1:${court}" aria-label="Remove a point from ${esc(label)}" ${shown <= 0 ? 'disabled' : ''}>${icons.minus(18)}</button>
         </div>
       </div>`;
   }
   return `<div class="team team--${team.toLowerCase()}">
       <div class="team__label">${label}</div>
-      <ul class="team__names">${names.map((n) => `<li title="${esc(n)}">${esc(n)}</li>`).join('')}</ul>
+      <ul class="team__names">${
+        pass
+          ? (match.players || [])
+              .filter((p) => p.team === team)
+              .sort((a, b) => a.slot - b.slot)
+              .map(
+                (p) => `<li class="team__player" title="${esc(p.name)}">
+                  <span class="team__name">${esc(p.name)}</span>
+                  <button class="btn btn--quiet btn--sm pass-btn" data-action="pass:${p.session_player_id}:${court}"
+                    aria-label="${esc(p.name)} passes: the next player in line takes this spot, ${esc(p.name)} stays first in line"
+                    title="Sit out this match and stay first in line" ${busyAttrs(ui, `pass:${p.session_player_id}`)}>${spinner(ui, `pass:${p.session_player_id}`)}Pass</button>
+                </li>`,
+              )
+              .join('')
+          : names.map((n) => `<li title="${esc(n)}">${esc(n)}</li>`).join('')
+      }</ul>
       ${score}
     </div>`;
 }
@@ -124,8 +166,8 @@ function lineup(match, opts) {
     </div>`;
 }
 
-function errorBox(ui) {
-  if (!ui.error) return '';
+function errorBox(ui, court = 1) {
+  if (!ui.error || (ui.error.court || 1) !== court) return '';
   return `<div class="alert alert--error" role="alert">
       ${icons.alert(20)}
       <div class="alert__body">
@@ -140,19 +182,24 @@ function errorBox(ui) {
 // ---------------------------------------------------------------------------
 // Court card — the heart of the dashboard
 // ---------------------------------------------------------------------------
-export function courtCard(state, ui) {
-  const match = state.open_match;
+export function courtCard(state, ui, court = 1) {
+  const match = matchOnCourt(state.open_matches, court);
+  const multi = courtCount(state.session) > 1;
   const format = state.session.upcoming_format;
   const fmt = FORMATS[match?.format || format];
-  const undo = state.undoable_match_id && !match?.started_at
-    ? `<button class="btn btn--quiet btn--sm" data-action="undo" ${busyAttrs(ui, 'undo')}>${spinner(ui, 'undo') || icons.undo(16)}Undo last end</button>`
-    : '';
+  const courtTag = multi ? `<span class="court-tag">Court ${court}</span>` : '';
+  const flash = ui.flash?.[court] ? `<p class="flash" role="status">${esc(ui.flash[court])}</p>` : '';
+  const undoMatch = state.history.find((m) => m.id === state.undoable_match_id);
+  const undo =
+    undoMatch && (undoMatch.court || 1) === court && !match?.started_at
+      ? `<button class="btn btn--quiet btn--sm" data-action="undo" ${busyAttrs(ui, 'undo')}>${spinner(ui, 'undo') || icons.undo(16)}Undo last end</button>`
+      : '';
 
   // Active match ------------------------------------------------------------
   if (match?.status === 'active') {
     return `<header class="card__header">
         <div>
-          <p class="eyebrow">${statusBadge('playing')} Match ${match.match_number} · ${fmt.label}</p>
+          <p class="eyebrow">${courtTag}${statusBadge('playing')} Match ${match.match_number} · ${fmt.label}</p>
           <h2 class="card__title">On court now</h2>
         </div>
         <div class="timer" role="timer" aria-label="Elapsed match time">
@@ -162,10 +209,10 @@ export function courtCard(state, ui) {
           <span class="timer__label">Started ${formatClock(match.started_at)}</span>
         </div>
       </header>
-      ${lineup(match, { scoring: match.scoring_enabled, ui })}
+      ${lineup(match, { scoring: match.scoring_enabled, ui, court })}
       ${match.scoring_enabled ? '' : '<p class="note">No scoring used — end the match whenever you like.</p>'}
-      ${errorBox(ui)}
-      <div class="court__actions">${primaryButton(state, ui)}</div>`;
+      ${errorBox(ui, court)}
+      <div class="court__actions">${primaryButton(state, ui, court)}</div>`;
   }
 
   // Preview (manual pick or auto announcement) -------------------------------
@@ -173,60 +220,62 @@ export function courtCard(state, ui) {
     const auto = match.source === 'auto';
     const text = announcementText(match);
     const reveal = ui.revealId === match.id ? 'reveal' : '';
+    const scoringOn = ui.scoringChoice[match.id] ?? !!state.session.scoring_default;
+    const group = `scoring-${court}`;
     return `<header class="card__header">
         <div>
-          <p class="eyebrow">${statusBadge('selected')} Match ${match.match_number} · ${fmt.label} — ${fmt.short}</p>
+          <p class="eyebrow">${courtTag}${statusBadge('selected')} Match ${match.match_number} · ${fmt.label} — ${fmt.short}</p>
           <h2 class="card__title">${auto ? 'Next Players on Court' : 'Match Preview'}</h2>
         </div>
-        <button class="btn btn--quiet btn--sm" data-action="speak" aria-label="Read the lineup aloud">${icons.volume(16)}Read aloud</button>
+        <button class="btn btn--quiet btn--sm" data-action="speak:${court}" aria-label="Read the Court ${court} lineup aloud">${icons.volume(16)}Read aloud</button>
       </header>
-      ${ui.flash ? `<p class="flash" role="status">${esc(ui.flash)}</p>` : ''}
+      ${flash}
       <div class="announcement ${reveal}" aria-live="polite">
         <p class="announcement__text">${esc(text)}</p>
-        ${lineup(match, { scoring: false, ui })}
+        ${lineup(match, { scoring: false, ui, court, pass: true })}
       </div>
       <div class="scoring-choice">
-        <span class="field-label" id="scoring-label">Scoring for this match</span>
-        <div class="segmented segmented--sm" role="radiogroup" aria-labelledby="scoring-label">
-          <label class="segmented__option"><input type="radio" name="scoring" value="on" ${ui.scoringChoice ? 'checked' : ''} data-action="scoring" /><span>With Scoring</span></label>
-          <label class="segmented__option"><input type="radio" name="scoring" value="off" ${!ui.scoringChoice ? 'checked' : ''} data-action="scoring" /><span>Without Scoring</span></label>
+        <span class="field-label" id="${group}-label">Scoring for this match</span>
+        <div class="segmented segmented--sm" role="radiogroup" aria-labelledby="${group}-label">
+          <label class="segmented__option"><input type="radio" name="${group}" value="on" ${scoringOn ? 'checked' : ''} data-action="scoring" data-match="${match.id}" /><span>With Scoring</span></label>
+          <label class="segmented__option"><input type="radio" name="${group}" value="off" ${!scoringOn ? 'checked' : ''} data-action="scoring" data-match="${match.id}" /><span>Without Scoring</span></label>
         </div>
       </div>
-      ${errorBox(ui)}
+      ${errorBox(ui, court)}
       <div class="court__actions">
-        ${primaryButton(state, ui)}
+        ${primaryButton(state, ui, court)}
         <div class="court__secondary">
-          <button class="btn btn--secondary" data-action="cancel" ${busyAttrs(ui, 'cancel')}>${spinner(ui, 'cancel')}Cancel Selection</button>
+          <button class="btn btn--secondary" data-action="cancel:${court}" ${busyAttrs(ui, `cancel:${court}`)}>${spinner(ui, `cancel:${court}`)}Cancel Selection</button>
           ${undo}
         </div>
       </div>`;
   }
 
   // Idle ----------------------------------------------------------------------
-  const needed = playersNeeded(state.players, null, format);
+  const needed = playersNeeded(state.players, state.open_matches, format);
   if (!state.players.length) {
     return `<div class="empty">
         <div class="empty__art" aria-hidden="true"><span class="logo logo--lg"><span class="logo__bar"></span><span class="logo__bar"></span></span></div>
-        <h2 class="card__title">Let’s fill the court</h2>
+        <h2 class="card__title">Let’s fill the court${multi ? 's' : ''}</h2>
         <p class="muted">Add the players who are here today. The first names you enter play first.</p>
-        ${errorBox(ui)}
+        ${errorBox(ui, court)}
         <div class="court__actions">
-          ${primaryButton(state, ui)}
+          ${primaryButton(state, ui, court)}
           <button class="btn btn--secondary" data-action="sample" ${busyAttrs(ui, 'sample')}>${spinner(ui, 'sample')}Try Sample Players</button>
         </div>
       </div>`;
   }
 
-  const nextNames = selectNextIds(state.players, null, format).map(
+  const nextNames = selectNextIds(state.players, state.open_matches, format).map(
     (id) => state.players.find((p) => p.id === id)?.name,
   );
   return `<header class="card__header">
       <div>
-        <p class="eyebrow">Court 1 · ${fmt.label} — ${fmt.short}</p>
+        <p class="eyebrow">Court ${court} · ${fmt.label} — ${fmt.short}</p>
         <h2 class="card__title">${needed ? 'Waiting for players' : 'Court is open'}</h2>
       </div>
     </header>
-    ${ui.flash ? `<p class="flash" role="status">${esc(ui.flash)}</p>` : ''}
+    ${flash}
     ${
       needed
         ? `<div class="waiting-msg" role="status">
@@ -235,17 +284,25 @@ export function courtCard(state, ui) {
           </div>`
         : `<p class="muted">Up next: <strong>${nextNames.map(esc).join(', ')}</strong>. Sides are assigned when you pick.</p>`
     }
-    ${errorBox(ui)}
+    ${errorBox(ui, court)}
     <div class="court__actions">
-      ${primaryButton(state, ui)}
+      ${primaryButton(state, ui, court)}
       <div class="court__secondary">${undo}</div>
     </div>`;
+}
+
+/** All court cards. With no players yet, one welcome card is enough. */
+export function courtCards(state, ui) {
+  const n = state.players.length ? courtCount(state.session) : 1;
+  return Array.from({ length: n }, (_, i) => i + 1)
+    .map((c) => `<section class="card court" aria-label="Court ${c}" aria-live="polite">${courtCard(state, ui, c)}</section>`)
+    .join('');
 }
 
 // ---------------------------------------------------------------------------
 // Queue list
 // ---------------------------------------------------------------------------
-function playerCard(p, { state, ui, upNext, canReorder, index, total }) {
+function playerCard(p, { state, ui, upNext, canReorder, index, total, multi }) {
   const editing = ui.editingId === p.id;
   const isBusy = p.display === 'selected' || p.display === 'playing';
   const pos =
@@ -294,7 +351,7 @@ function playerCard(p, { state, ui, upNext, canReorder, index, total }) {
           ${upNext && !editing ? '<span class="badge badge--next">Up Next</span>' : ''}
         </div>
         ${editing ? '' : `<div class="player__meta">
-          ${statusBadge(p.display)}
+          ${statusBadge(p.display)}${multi && p.court ? `<span class="court-tag">Court ${p.court}</span>` : ''}
           <span>${plural(p.matches_played, 'match', 'matches')}</span>
           <span aria-label="Court time">${icons.clock(13)} ${formatCourtTime(p.court_seconds)}</span>
         </div>`}
@@ -304,10 +361,13 @@ function playerCard(p, { state, ui, upNext, canReorder, index, total }) {
 }
 
 export function queueList(state, ui) {
-  const roster = deriveRoster(state.players, state.open_match);
+  const roster = deriveRoster(state.players, state.open_matches);
   const format = state.session.upcoming_format;
-  const nextIds = state.open_match?.status === 'selected' ? new Set() : new Set(selectNextIds(state.players, state.open_match, format));
-  const canReorder = !state.has_started && !state.open_match && roster.length > 1;
+  const courts = courtCount(state.session);
+  // "Up Next" marks who the next free court would take; none if every court is busy.
+  const freeCourt = Array.from({ length: courts }, (_, i) => i + 1).some((c) => !matchOnCourt(state.open_matches, c));
+  const nextIds = freeCourt ? new Set(selectNextIds(state.players, state.open_matches, format)) : new Set();
+  const canReorder = !state.has_started && !state.open_matches.length && roster.length > 1;
 
   if (!roster.length) {
     return `<p class="muted empty-line">No one in line yet. Added players appear here in the order you enter them.</p>`;
@@ -331,6 +391,7 @@ export function queueList(state, ui) {
                  canReorder,
                  index: ordered ? ordered.indexOf(p) : 0,
                  total: ordered ? ordered.length : 0,
+                 multi: courts > 1,
                }),
              )
              .join('')}
@@ -398,6 +459,7 @@ export function history(state, ui) {
           <div class="history__head">
             <strong>Match ${m.match_number}</strong>
             <span class="tag">${FORMATS[m.format].label}</span>
+            ${courtCount(state.session) > 1 || (m.court || 1) > 1 ? `<span class="tag">Court ${m.court || 1}</span>` : ''}
             ${score}
           </div>
           <div class="history__teams">

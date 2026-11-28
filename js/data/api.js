@@ -134,7 +134,9 @@ export function createSupabaseApi({ url, anonKey }) {
     setPaused: (id, paused) => rpc('set_player_paused', { p_session_player: id, p_paused: paused }),
     reorder: (sessionId, ids) => rpc('reorder_queue', { p_session: sessionId, p_ordered: ids }),
     setFormat: (sessionId, format) => rpc('set_upcoming_format', { p_session: sessionId, p_format: format }),
-    pick: (sessionId) => rpc('pick_next_match', { p_session: sessionId }),
+    setCourts: (sessionId, count) => rpc('set_court_count', { p_session: sessionId, p_count: count }),
+    pick: (sessionId, court = 1) => rpc('pick_next_match', { p_session: sessionId, p_court: court }),
+    passPlayer: (matchId, id) => rpc('pass_player', { p_match: matchId, p_session_player: id }),
     cancel: (matchId) => rpc('cancel_selection', { p_match: matchId }),
     start: (matchId, scoring) => rpc('start_match', { p_match: matchId, p_scoring: scoring }),
     adjustScore: (matchId, team, delta) =>

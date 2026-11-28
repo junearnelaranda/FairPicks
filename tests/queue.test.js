@@ -33,7 +33,7 @@ function seeded(seed = 42) {
 const P = (id, pos, extra = {}) => ({ id, queue_position: pos, status: 'active', matches_played: 0, court_seconds: 0, ...extra });
 const names = (state) => state.players.map((p) => p.name);
 const queueNames = (state) =>
-  deriveRoster(state.players, state.open_match).filter((p) => p.display === 'waiting').map((p) => p.name);
+  deriveRoster(state.players, state.open_matches).filter((p) => p.display === 'waiting').map((p) => p.name);
 const onCourt = (state) => (state.open_match?.players || []).map((p) => p.name).sort();
 
 async function newSession(api, players, format = 'doubles') {
@@ -277,6 +277,173 @@ test('reorder works only before the first match starts', async () => {
   let threw = false;
   try { await api.reorder(id, ids); } catch { threw = true; }
   assert(threw, 'reorder after start should fail');
+});
+
+// --- Two courts ------------------------------------------------------------
+
+const courtOf = (state, court) => state.open_matches.find((m) => m.court === court);
+const courtNames = (state, court) => (courtOf(state, court)?.players || []).map((p) => p.name).sort();
+
+test('two courts share one line: Court 2 takes the next players after Court 1', async () => {
+  const api = createFakeApi({ rng: seeded(3) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I']);
+  await api.setCourts(id, 2);
+  let { state } = await api.pick(id, 1);
+  ({ state } = await api.pick(id, 2));
+  eq(courtNames(state, 1), ['A', 'B', 'C', 'D']);
+  eq(courtNames(state, 2), ['E', 'F', 'G', 'H']);
+  eq(queueNames(state), ['I']);
+  // Picking an occupied court again changes nothing.
+  const again = await api.pick(id, 2);
+  eq(again.result.already_open, true);
+});
+
+test('ending a match re-fills only that court, from the front of the shared line', async () => {
+  const api = createFakeApi({ rng: seeded(4) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L']);
+  await api.setCourts(id, 2);
+  await api.pick(id, 1);
+  let { state } = await api.pick(id, 2);
+  state = (await api.start(courtOf(state, 1).id, false)).state;
+  state = (await api.start(courtOf(state, 2).id, false)).state;
+  const res = await api.end(courtOf(state, 2).id);
+  state = res.state;
+  eq(res.result.court, 2);
+  eq(courtOf(state, 1).status, 'active', 'Court 1 untouched');
+  eq(courtNames(state, 2), ['I', 'J', 'K', 'L'], 'Court 2 takes the longest-waiting players');
+  eq(courtOf(state, 2).status, 'selected');
+  eq(queueNames(state), ['E', 'F', 'G', 'H'], 'Court 2 players went to the back');
+});
+
+test('undo reopens the match on its own court and keeps the other court', async () => {
+  const api = createFakeApi({ rng: seeded(5) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L']);
+  await api.setCourts(id, 2);
+  await api.pick(id, 1);
+  let { state } = await api.pick(id, 2);
+  state = (await api.start(courtOf(state, 1).id, false)).state;
+  state = (await api.start(courtOf(state, 2).id, false)).state;
+  const ended = courtOf(state, 1).id;
+  ({ state } = await api.end(ended));
+  eq(state.undoable_match_id, ended);
+  const res = await api.undo(id);
+  state = res.state;
+  eq(res.result.court, 1);
+  eq(courtOf(state, 1).id, ended);
+  eq(courtOf(state, 1).status, 'active');
+  eq(courtOf(state, 2).status, 'active');
+  eq(queueNames(state), ['I', 'J', 'K', 'L']);
+  eq(state.players.filter((p) => p.matches_played).length, 0, 'stats restored');
+});
+
+test('undo is blocked once a player from that match is picked on the other court', async () => {
+  const api = createFakeApi({ rng: seeded(6) });
+  const id = await newSession(api, ['A', 'B'], 'singles');
+  await api.setCourts(id, 2);
+  let { state } = await api.pick(id, 1);
+  state = (await api.start(courtOf(state, 1).id, false)).state;
+  const ended = courtOf(state, 1).id;
+  ({ state } = await api.end(ended)); // Court 1 re-picks A and B
+  eq(state.undoable_match_id, ended);
+  ({ state } = await api.cancel(courtOf(state, 1).id));
+  ({ state } = await api.pick(id, 2)); // A and B now previewed on Court 2
+  eq(courtNames(state, 2), ['A', 'B']);
+  eq(state.undoable_match_id, null, 'undo would put A and B on two courts');
+  let threw = false;
+  try { await api.undo(id); } catch { threw = true; }
+  assert(threw, 'undo should be refused');
+  ({ state } = await api.cancel(courtOf(state, 2).id));
+  eq(state.undoable_match_id, ended, 'undo available again once Court 2 is cleared');
+});
+
+test('switching to 1 court drops a Court 2 preview but refuses while Court 2 is playing', async () => {
+  const api = createFakeApi({ rng: seeded(7) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D'], 'singles');
+  await api.setCourts(id, 2);
+  await api.pick(id, 1);
+  let { state } = await api.pick(id, 2);
+  ({ state } = await api.setCourts(id, 1));
+  eq(state.open_matches.length, 1);
+  eq(queueNames(state), ['C', 'D']);
+  ({ state } = await api.setCourts(id, 2));
+  ({ state } = await api.pick(id, 2));
+  await api.start(courtOf(state, 2).id, false);
+  let threw = false;
+  try { await api.setCourts(id, 1); } catch { threw = true; }
+  assert(threw, 'should refuse while Court 2 is playing');
+  threw = false;
+  try { await api.pick(id, 3); } catch { threw = true; }
+  assert(threw, 'court 3 does not exist');
+});
+
+test('format switch re-picks both previews, Court 1 first', async () => {
+  const api = createFakeApi({ rng: seeded(8) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
+  await api.setCourts(id, 2);
+  await api.pick(id, 1);
+  await api.pick(id, 2);
+  const { state } = await api.setFormat(id, 'singles');
+  eq(courtNames(state, 1), ['A', 'B']);
+  eq(courtNames(state, 2), ['C', 'D']);
+});
+
+test('roster and primary action are court-aware', () => {
+  const players = [P('a', 1), P('b', 2), P('c', 3), P('d', 4), P('e', 5)];
+  const c1 = { status: 'active', court: 1, players: [{ session_player_id: 'a' }, { session_player_id: 'b' }] };
+  const c2 = { status: 'selected', court: 2, players: [{ session_player_id: 'c' }, { session_player_id: 'd' }] };
+  const roster = deriveRoster(players, [c1, c2]);
+  eq(roster.map((p) => [p.display, p.court]), [['playing', 1], ['playing', 1], ['selected', 2], ['selected', 2], ['waiting', null]]);
+  eq(selectNextIds(players, [c1, c2], 'singles'), ['e']);
+  eq(primaryAction({ players, openMatch: c2, openMatches: [c1, c2], format: 'singles' }).key, 'start');
+  eq(primaryAction({ players, openMatch: null, openMatches: [c1, c2], format: 'singles' }).needed, 1);
+});
+
+// --- Pass ------------------------------------------------------------------
+
+test('pass: next in line takes the spot, passer stays first for the next match', async () => {
+  const api = createFakeApi({ rng: seeded(9) });
+  const id = await newSession(api, ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8']);
+  let { state } = await api.pick(id);
+  const p3 = state.players.find((p) => p.name === 'P3');
+  const slot = state.open_match.players.find((p) => p.name === 'P3');
+  const res = await api.passPlayer(state.open_match.id, p3.id);
+  state = res.state;
+  eq(res.result.replacement, 'P5');
+  eq(onCourt(state), ['P1', 'P2', 'P4', 'P5']);
+  const sub = state.open_match.players.find((p) => p.name === 'P5');
+  eq([sub.team, sub.slot], [slot.team, slot.slot], 'substitute takes the exact spot');
+  eq(queueNames(state), ['P3', 'P6', 'P7', 'P8'], 'P3 is first in line');
+  eq(state.players.find((p) => p.name === 'P3').matches_played, 0);
+  state = (await api.start(state.open_match.id, false)).state;
+  ({ state } = await api.end(state.open_match.id));
+  assert(onCourt(state).includes('P3'), 'P3 plays the next match');
+});
+
+test('pass: refused after start and when no one is waiting', async () => {
+  const api = createFakeApi({ rng: seeded(10) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D']);
+  let { state } = await api.pick(id);
+  let threw = false;
+  try { await api.passPlayer(state.open_match.id, state.players[0].id); } catch { threw = true; }
+  assert(threw, 'nobody waiting');
+  await api.addPlayers(id, ['E']);
+  state = (await api.start(state.open_match.id, false)).state;
+  threw = false;
+  try { await api.passPlayer(state.open_match.id, state.players[0].id); } catch { threw = true; }
+  assert(threw, 'match already started');
+});
+
+test('pass on Court 2 never takes a player from Court 1', async () => {
+  const api = createFakeApi({ rng: seeded(11) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D', 'E'], 'singles');
+  await api.setCourts(id, 2);
+  await api.pick(id, 1);
+  let { state } = await api.pick(id, 2);
+  const c = state.players.find((p) => p.name === 'C');
+  ({ state } = await api.passPlayer(courtOf(state, 2).id, c.id));
+  eq(courtNames(state, 1), ['A', 'B']);
+  eq(courtNames(state, 2), ['D', 'E']);
+  eq(queueNames(state), ['C']);
 });
 
 // --- Runner ----------------------------------------------------------------

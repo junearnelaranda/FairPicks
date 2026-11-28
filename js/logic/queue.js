@@ -52,47 +52,67 @@ export function findDuplicates(newNames, existingNames = []) {
   return dups;
 }
 
-/** IDs of players in the open (selected or active) match. */
-export function busyIds(openMatch) {
-  return new Set((openMatch?.players || []).map((p) => p.session_player_id));
+/** Normalizes "open matches": an array, a single match, or null → array. */
+export function openList(open) {
+  if (Array.isArray(open)) return open.filter(Boolean);
+  return open ? [open] : [];
+}
+
+/** IDs of players in any open (selected or active) match, on any court. */
+export function busyIds(open) {
+  return new Set(openList(open).flatMap((m) => (m.players || []).map((p) => p.session_player_id)));
+}
+
+/** Number of courts in use for a session (1 or 2). */
+export function courtCount(session) {
+  return Math.min(2, Math.max(1, Number(session?.court_count) || 1));
+}
+
+/** The open match on a given court, or null. Matches without a court are on Court 1. */
+export function matchOnCourt(open, court) {
+  return openList(open).find((m) => (m.court || 1) === court) || null;
 }
 
 /**
  * Derives display status and waiting position for each roster player.
  * players: [{ id, status: 'active'|'paused', queue_position, ... }]
+ * open: the open match(es) — an array across courts, a single match, or null.
  */
-export function deriveRoster(players, openMatch) {
-  const busy = busyIds(openMatch);
+export function deriveRoster(players, open) {
+  const where = new Map();
+  for (const m of openList(open))
+    for (const p of m.players || []) where.set(p.session_player_id, m);
   const sorted = [...players].sort((a, b) => a.queue_position - b.queue_position);
   let waitingIndex = 0;
   return sorted.map((p) => {
+    const m = where.get(p.id);
     let display;
-    if (busy.has(p.id)) display = openMatch.status === 'active' ? 'playing' : 'selected';
+    if (m) display = m.status === 'active' ? 'playing' : 'selected';
     else if (p.status === 'paused') display = 'paused';
     else display = 'waiting';
     const position = display === 'waiting' ? ++waitingIndex : null;
-    return { ...p, display, position };
+    return { ...p, display, position, court: m ? m.court || 1 : null };
   });
 }
 
 /** Eligible players in queue order: active, not paused, not busy. */
-export function eligiblePlayers(players, openMatch) {
-  const busy = busyIds(openMatch);
+export function eligiblePlayers(players, open) {
+  const busy = busyIds(open);
   return [...players]
     .filter((p) => p.status === 'active' && !busy.has(p.id))
     .sort((a, b) => a.queue_position - b.queue_position);
 }
 
 /** The players entitled to the next match (first N eligible), or fewer. */
-export function selectNextIds(players, openMatch, format) {
-  return eligiblePlayers(players, openMatch)
+export function selectNextIds(players, open, format) {
+  return eligiblePlayers(players, open)
     .slice(0, playersRequired(format))
     .map((p) => p.id);
 }
 
 /** How many more available players are needed for the format (0 if enough). */
-export function playersNeeded(players, openMatch, format) {
-  return Math.max(0, playersRequired(format) - eligiblePlayers(players, openMatch).length);
+export function playersNeeded(players, open, format) {
+  return Math.max(0, playersRequired(format) - eligiblePlayers(players, open).length);
 }
 
 /**
@@ -189,12 +209,16 @@ export function announcementText(match) {
   return lineup ? `Up next: ${lineup}.` : '';
 }
 
-/** Primary action for the current state. */
-export function primaryAction({ players, openMatch, format }) {
+/**
+ * Primary action for one court. openMatch is that court's open match;
+ * openMatches (default: openMatch) are all open matches, whose players are
+ * not available for this court.
+ */
+export function primaryAction({ players, openMatch, openMatches = openMatch, format }) {
   if (openMatch?.status === 'active') return { key: 'end', label: 'End Match & Announce Next' };
   if (openMatch?.status === 'selected') return { key: 'start', label: 'Start Match' };
   if (!players.length) return { key: 'add', label: 'Add Players' };
-  const needed = playersNeeded(players, openMatch, format);
+  const needed = playersNeeded(players, openMatches, format);
   if (needed > 0) return { key: 'add', label: 'Add Players', needed };
   return { key: 'pick', label: 'Pick Next Match' };
 }
