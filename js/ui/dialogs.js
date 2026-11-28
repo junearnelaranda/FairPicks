@@ -3,12 +3,17 @@
 import { esc } from './dom.js';
 
 /**
- * Opens the shared <dialog>. Resolves { confirmed, value, checked }.
- * options: { title, body, confirmLabel, danger, input: {label, value, maxlength}, checkbox: {label} }
+ * Opens the shared <dialog>. Resolves { confirmed, value, checked, choice }.
+ * options: { title, body, confirmLabel, danger, input: {label, value, maxlength}, checkbox: {label},
+ *            choices: [{ value, label, hint, primary }], cancelLabel }
+ * With `choices`, each choice is a large button; `choice` is the picked value
+ * (null if cancelled) and there is no separate confirm button.
  */
 export function openDialog(options) {
   const dialog = document.getElementById('app-dialog');
-  const { title, body = '', confirmLabel = 'Confirm', danger = false, input, checkbox } = options;
+  const {
+    title, body = '', confirmLabel = 'Confirm', danger = false, input, checkbox, choices, cancelLabel = 'Cancel',
+  } = options;
   dialog.innerHTML = `<form method="dialog" class="dialog__form">
       <h2 class="dialog__title" id="dialog-title">${esc(title)}</h2>
       ${body ? `<p class="dialog__body">${esc(body)}</p>` : ''}
@@ -23,9 +28,21 @@ export function openDialog(options) {
           ? `<label class="checkbox"><input type="checkbox" name="checked" /><span>${esc(checkbox.label)}</span></label>`
           : ''
       }
+      ${
+        choices
+          ? `<div class="dialog__choices">${choices
+              .map(
+                (c) => `<button value="choice:${esc(c.value)}" class="btn choice ${c.primary ? 'btn--primary' : 'btn--secondary'}">
+                  <span class="choice__label">${esc(c.label)}</span>
+                  ${c.hint ? `<span class="choice__hint">${esc(c.hint)}</span>` : ''}
+                </button>`,
+              )
+              .join('')}</div>`
+          : ''
+      }
       <div class="dialog__actions">
-        <button value="cancel" class="btn btn--quiet" formnovalidate>Cancel</button>
-        <button value="ok" class="btn ${danger ? 'btn--danger' : 'btn--primary'}">${esc(confirmLabel)}</button>
+        <button value="cancel" class="btn btn--quiet" formnovalidate>${esc(cancelLabel)}</button>
+        ${choices ? '' : `<button value="ok" class="btn ${danger ? 'btn--danger' : 'btn--primary'}">${esc(confirmLabel)}</button>`}
       </div>
     </form>`;
   dialog.setAttribute('aria-labelledby', 'dialog-title');
@@ -35,9 +52,12 @@ export function openDialog(options) {
     dialog.addEventListener(
       'close',
       () => {
-        const confirmed = dialog.returnValue === 'ok';
+        const rv = dialog.returnValue || '';
+        const choice = rv.startsWith('choice:') ? rv.slice(7) : null;
+        const confirmed = rv === 'ok' || choice !== null;
         resolve({
           confirmed,
+          choice,
           value: form.elements.value?.value?.trim() ?? '',
           checked: !!form.elements.checked?.checked,
         });
@@ -46,7 +66,11 @@ export function openDialog(options) {
     );
     dialog.returnValue = '';
     dialog.showModal();
-    (dialog.querySelector('#dialog-input') || dialog.querySelector('button[value="cancel"]')).focus();
+    (
+      dialog.querySelector('#dialog-input') ||
+      dialog.querySelector('.choice.btn--primary') ||
+      dialog.querySelector('button[value="cancel"]')
+    ).focus();
   });
 }
 

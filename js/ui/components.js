@@ -16,6 +16,7 @@ import {
   primaryAction,
   courtCount,
   matchOnCourt,
+  winLossRecord,
 } from '../logic/queue.js';
 import { formatDuration, formatCourtTime, formatClock, plural } from '../logic/format.js';
 
@@ -420,6 +421,7 @@ export function queueList(state, ui) {
 export function participation(state) {
   if (!state.players.length) return '<p class="muted">Statistics appear once players are added.</p>';
   const max = Math.max(1, ...state.players.map((p) => p.matches_played));
+  const record = winLossRecord(state.history);
   const rows = [...state.players]
     .sort((a, b) => b.matches_played - a.matches_played || a.name.localeCompare(b.name))
     .map(
@@ -429,16 +431,18 @@ export function participation(state) {
           <div class="meter" aria-hidden="true"><span style="width:${(p.matches_played / max) * 100}%"></span></div>
         </td>
         <td class="num">${p.matches_played}</td>
+        <td class="num wl" aria-label="${plural(record.get(p.id)?.wins || 0, 'win')}, ${plural(record.get(p.id)?.losses || 0, 'loss', 'losses')}">${
+          record.get(p.id)?.wins || 0}–${record.get(p.id)?.losses || 0}</td>
         <td class="num">${formatCourtTime(p.court_seconds)}</td>
       </tr>`,
     )
     .join('');
   return `<table class="stats-table">
-      <caption class="sr-only">Matches played and court time per player</caption>
-      <thead><tr><th scope="col">Player</th><th scope="col"><span class="sr-only">Share</span></th><th scope="col" class="num">Matches</th><th scope="col" class="num">Court time</th></tr></thead>
+      <caption class="sr-only">Matches played, wins and losses, and court time per player</caption>
+      <thead><tr><th scope="col">Player</th><th scope="col"><span class="sr-only">Share</span></th><th scope="col" class="num">Matches</th><th scope="col" class="num"><abbr title="Wins–losses">W–L</abbr></th><th scope="col" class="num">Court time</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
-    <p class="hint">Fairness means regular turns. Match lengths vary, so court time is shown for transparency.</p>`;
+    <p class="hint">Fairness means regular turns. Match lengths vary, so court time is shown for transparency. W–L counts matches with a recorded winner.</p>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -455,6 +459,11 @@ export function history(state, ui) {
           ? `<span class="history__score">${m.score_a} – ${m.score_b}</span>`
           : '<span class="history__score history__score--none">No scoring used</span>';
         const canUndo = state.undoable_match_id === m.id;
+        const won = (team) => (m.winner === team ? ' history__team--won' : '');
+        const trophy = (team) => (m.winner === team ? `${icons.trophy(14)}<span class="sr-only">Winner: </span>` : '');
+        const result = m.winner
+          ? `Won by ${label[m.winner === 'A' ? 0 : 1]}`
+          : 'No result recorded';
         return `<li class="history__item">
           <div class="history__head">
             <strong>Match ${m.match_number}</strong>
@@ -463,11 +472,12 @@ export function history(state, ui) {
             ${score}
           </div>
           <div class="history__teams">
-            <span><span class="muted">${label[0]}:</span> ${t.A.map(esc).join(' & ')}</span>
-            <span><span class="muted">${label[1]}:</span> ${t.B.map(esc).join(' & ')}</span>
+            <span class="history__team${won('A')}">${trophy('A')}<span class="muted">${label[0]}:</span> ${t.A.map(esc).join(' & ')}</span>
+            <span class="history__team${won('B')}">${trophy('B')}<span class="muted">${label[1]}:</span> ${t.B.map(esc).join(' & ')}</span>
           </div>
           <div class="history__meta muted">
-            ${formatClock(m.started_at)} – ${formatClock(m.ended_at)} · ${formatDuration(m.duration_seconds)}
+            ${formatClock(m.started_at)} – ${formatClock(m.ended_at)} · ${formatDuration(m.duration_seconds)} · ${result}
+            <button class="btn btn--quiet btn--sm" data-action="result:${m.id}" ${busyAttrs(ui, `result:${m.id}`)}>${spinner(ui, `result:${m.id}`)}${m.winner ? 'Change' : 'Set winner'}</button>
             ${canUndo ? `<button class="btn btn--quiet btn--sm" data-action="undo" ${busyAttrs(ui, 'undo')}>${icons.undo(14)}Undo</button>` : ''}
           </div>
         </li>`;

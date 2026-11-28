@@ -141,7 +141,8 @@ export function createSupabaseApi({ url, anonKey }) {
     start: (matchId, scoring) => rpc('start_match', { p_match: matchId, p_scoring: scoring }),
     adjustScore: (matchId, team, delta) =>
       rpc('adjust_score', { p_match: matchId, p_team: team, p_delta: delta }),
-    end: (matchId) => rpc('end_match', { p_match: matchId }),
+    end: (matchId, winner = null) => rpc('end_match', { p_match: matchId, p_winner: winner }),
+    setWinner: (matchId, winner) => rpc('set_match_winner', { p_match: matchId, p_winner: winner }),
     undo: (sessionId) => rpc('undo_last_match', { p_session: sessionId }),
     reset: (sessionId, removePlayers) =>
       rpc('reset_session', { p_session: sessionId, p_remove_players: removePlayers }),

@@ -13,6 +13,8 @@ import {
   lineupText,
   announcementText,
   primaryAction,
+  winLossRecord,
+  scoreLeader,
 } from '../js/logic/queue.js';
 import { createFakeApi } from './fake-api.js';
 
@@ -444,6 +446,58 @@ test('pass on Court 2 never takes a player from Court 1', async () => {
   eq(courtNames(state, 1), ['A', 'B']);
   eq(courtNames(state, 2), ['D', 'E']);
   eq(queueNames(state), ['C']);
+});
+
+// --- Winner and win–loss record -------------------------------------------
+
+test('winner is saved; wins and losses count per player; no result counts neither', async () => {
+  const api = createFakeApi({ rng: seeded(12) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D'], 'singles');
+  let { state } = await api.pick(id);
+  const m1 = state.open_match;
+  state = (await api.start(m1.id, false)).state;
+  const res = await api.end(m1.id, 'A');
+  state = res.state;
+  eq(res.result.winner, 'A');
+  eq(state.history[0].winner, 'A');
+  const winnerName = m1.players.find((p) => p.team === 'A').name;
+  const loserName = m1.players.find((p) => p.team === 'B').name;
+  const rec = winLossRecord(state.history);
+  const byName = (n) => rec.get(state.players.find((p) => p.name === n).id);
+  eq(byName(winnerName), { wins: 1, losses: 0 });
+  eq(byName(loserName), { wins: 0, losses: 1 });
+  // Next match ends with no result: neither a win nor a loss.
+  state = (await api.start(state.open_match.id, false)).state;
+  const m2 = state.open_match;
+  ({ state } = await api.end(m2.id, null));
+  const rec2 = winLossRecord(state.history);
+  eq(rec2.has(m2.players[0].session_player_id), false);
+});
+
+test('undo clears the winner; result can be changed after the match', async () => {
+  const api = createFakeApi({ rng: seeded(13) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D'], 'singles');
+  let { state } = await api.pick(id);
+  const m = state.open_match;
+  state = (await api.start(m.id, false)).state;
+  await api.end(m.id, 'B');
+  ({ state } = await api.undo(id));
+  eq(state.open_match.winner, null, 'winner cleared when back on court');
+  ({ state } = await api.end(m.id, 'A'));
+  ({ state } = await api.setWinner(m.id, 'B'));
+  eq(state.history[0].winner, 'B');
+  ({ state } = await api.setWinner(m.id, null));
+  eq(state.history[0].winner, null);
+  let threw = false;
+  try { await api.end(state.open_match.id, 'X'); } catch { threw = true; }
+  assert(threw, 'invalid winner rejected');
+});
+
+test('scoreLeader follows the score and ignores ties', () => {
+  eq(scoreLeader({ scoring_enabled: true, score_a: 11, score_b: 7 }), 'A');
+  eq(scoreLeader({ scoring_enabled: true, score_a: 3, score_b: 9 }), 'B');
+  eq(scoreLeader({ scoring_enabled: true, score_a: 5, score_b: 5 }), null);
+  eq(scoreLeader({ scoring_enabled: false, score_a: null, score_b: null }), null);
 });
 
 // --- Runner ----------------------------------------------------------------

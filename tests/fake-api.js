@@ -114,6 +114,7 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
       status: 'selected',
       source,
       scoring_enabled: s.scoring_default,
+      winner: null,
       score_a: null,
       score_b: null,
       created_at: iso(),
@@ -380,7 +381,8 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
       return reply(m.session_id);
     }),
 
-    end: op('end', (matchId) => {
+    end: op('end', (matchId, winner = null) => {
+      if (winner !== null && winner !== 'A' && winner !== 'B') throw new Error('Unknown winner.');
       const m = getMatch(matchId);
       if (m.status === 'finished') {
         const open = openOnCourt(m.session_id, m.court);
@@ -388,6 +390,7 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
           status: 'already_ended',
           ended_match_id: m.id,
           court: m.court,
+          winner: m.winner,
           next_match_id: open?.id ?? null,
           needed: 0,
         });
@@ -405,6 +408,7 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
       m.status = 'finished';
       m.ended_at = iso(t);
       m.duration_seconds = duration;
+      m.winner = winner;
       const rotated = rotateToBack(sps, ids, duration);
       rotated.forEach((r) => Object.assign(db.players.find((p) => p.id === r.id), r));
       const next =
@@ -416,6 +420,7 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
         status: 'ended',
         ended_match_id: m.id,
         court: m.court,
+        winner,
         duration_seconds: duration,
         next_match_id: next.match_id,
         needed: next.needed,
@@ -434,9 +439,18 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
         (m) => !(m.session_id === id && m.court === last.court && m.status === 'selected'),
       );
       last.undo_snapshot.forEach((snap) => Object.assign(db.players.find((p) => p.id === snap.id), snap));
-      Object.assign(last, { status: 'active', ended_at: null, duration_seconds: null, undo_snapshot: null });
+      Object.assign(last, { status: 'active', ended_at: null, duration_seconds: null, undo_snapshot: null, winner: null });
       touch(id);
       return reply(id, { reopened_match_id: last.id, court: last.court });
+    }),
+
+    setWinner: op('setWinner', (matchId, winner) => {
+      if (winner !== null && winner !== 'A' && winner !== 'B') throw new Error('Unknown winner.');
+      const m = getMatch(matchId);
+      if (m.status !== 'finished') throw new Error('The winner can only be set after the match ends.');
+      m.winner = winner;
+      touch(m.session_id);
+      return reply(m.session_id);
     }),
 
     reset: op('reset', (id, removePlayers) => {

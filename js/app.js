@@ -7,7 +7,16 @@ import { prefs } from './ui/prefs.js';
 import { speak, stopSpeaking, voiceSupported } from './ui/voice.js';
 import { openDialog, toast } from './ui/dialogs.js';
 import * as C from './ui/components.js';
-import { parseNames, findDuplicates, announcementText, busyIds, courtCount, matchOnCourt } from './logic/queue.js';
+import {
+  parseNames,
+  findDuplicates,
+  announcementText,
+  busyIds,
+  courtCount,
+  matchOnCourt,
+  teamNames,
+  scoreLeader,
+} from './logic/queue.js';
 import { formatDuration, plural } from './logic/format.js';
 
 const SAMPLE_PLAYERS = ['June', 'Mark', 'Larry', 'Emil', 'Priya', 'Diego', 'Sofia', 'Ken'];
@@ -34,13 +43,37 @@ export function startApp({ api }) {
   let entering = false;
   let refreshTimer = null;
   let pollTimer = null;
+  let currentView = 'loading';
 
   // ---------------------------------------------------------------- views --
   function show(view) {
-    for (const v of ['loading', 'auth', 'app', 'fatal']) {
+    currentView = view;
+    for (const v of ['loading', 'auth', 'sports', 'app', 'fatal']) {
       const el = document.getElementById(`view-${v}`);
       if (el) el.hidden = v !== view;
     }
+  }
+
+  // --------------------------------------------------------------- sports --
+  /** Opening screen after sign-in. Never interrupts an organizer mid-session. */
+  function showSports({ force = false } = {}) {
+    if (!force && (currentView === 'app' || currentView === 'sports' || entering)) return;
+    const who = organizerName(ui.user);
+    setHTML($('#sports-organizer'), who ? `${icons.users(16)}<span>Organizer: <strong>${esc(who)}</strong></span>` : '');
+    show('sports');
+    requestAnimationFrame(() => $('#view-sports [data-sport="pickleball"]')?.focus({ preventScroll: true }));
+  }
+
+  function chooseSport(sport) {
+    if (sport === 'pickleball') {
+      if (sessionId && state()) {
+        show('app');
+        render();
+      } else enterApp();
+      return;
+    }
+    const name = sport.charAt(0).toUpperCase() + sport.slice(1);
+    toast(`${name} is still being built. Pickleball is ready to play now.`);
   }
 
   function fatal(message) {
@@ -99,7 +132,7 @@ export function startApp({ api }) {
         ui.user = user;
         msg.textContent = '';
         form.password.value = '';
-        enterApp();
+        showSports({ force: true });
       } catch (err) {
         msg.className = 'auth__message auth__message--error';
         msg.textContent = err.message;
@@ -268,11 +301,40 @@ export function startApp({ api }) {
     });
   }
 
+  /**
+   * Asks who won. Resolves 'A', 'B', null (no result), or undefined when the
+   * organizer chose to keep playing.
+   */
+  async function askWinner(m, { title, cancelLabel = 'Keep playing' } = {}) {
+    const names = teamNames(m);
+    const side = m.format === 'singles' ? ['Player A', 'Player B'] : ['Team A', 'Team B'];
+    const lead = scoreLeader(m);
+    const scored = m.scoring_enabled && m.score_a != null;
+    const { confirmed, choice } = await openDialog({
+      title: title || `Who won Match ${m.match_number}?`,
+      body: `${scored ? `Score ${m.score_a}–${m.score_b}. ` : ''}The result goes into each player’s win–loss record.`,
+      choices: [
+        ...['A', 'B'].map((t, i) => ({
+          value: t,
+          label: names[t].join(' & '),
+          hint: `${side[i]}${lead === t ? ' · ahead on score' : ''}`,
+          primary: lead === t,
+        })),
+        { value: 'none', label: 'No result', hint: 'Not counted as a win or a loss' },
+      ],
+      cancelLabel,
+    });
+    if (!confirmed) return undefined;
+    return choice === 'none' ? null : choice;
+  }
+
   async function endMatch(court) {
     const m = onCourt(court);
-    if (!m || m.status !== 'active') return;
-    const ended = { id: m.id, number: m.match_number, court };
-    await perform(`end:${court}`, () => api.end(ended.id), {
+    if (!m || m.status !== 'active' || ui.pending.has(`end:${court}`)) return;
+    const winner = await askWinner(m);
+    if (winner === undefined) return; // kept playing: nothing changes
+    const ended = { id: m.id, number: m.match_number, court, winner, names: teamNames(m) };
+    await perform(`end:${court}`, () => api.end(ended.id, winner), {
       inline: true,
       court,
       errorTitle: 'Match not saved yet — nothing has changed',
@@ -283,10 +345,11 @@ export function startApp({ api }) {
   function afterEnd(result, ended) {
     const court = ended.court;
     delete ui.scoreDelta[ended.id];
+    const won = ended.winner ? ` ${ended.names[ended.winner].join(' & ')} won.` : '';
     const saved =
       result.status === 'already_ended'
         ? `Match ${ended.number} was already saved.`
-        : `Match ${ended.number} saved · ${formatDuration(result.duration_seconds)}.`;
+        : `Match ${ended.number} saved · ${formatDuration(result.duration_seconds)}.${won}`;
     const next = onCourt(court);
     if (result.next_match_id && next?.id === result.next_match_id) {
       ui.flash[court] = saved;
@@ -530,6 +593,17 @@ export function startApp({ api }) {
         });
         break;
       }
+      case 'result': {
+        const m = s.history.find((x) => x.id === a);
+        if (!m) break;
+        askWinner(m, { title: `Result of Match ${m.match_number}`, cancelLabel: 'Cancel' }).then((winner) => {
+          if (winner === undefined || winner === (m.winner ?? null)) return;
+          perform(`result:${m.id}`, () => api.setWinner(m.id, winner), {
+            onSuccess: () => toast(`Match ${m.match_number} result updated.`),
+          });
+        });
+        break;
+      }
       case 'undo':
         perform('undo', () => api.undo(sessionId), {
           onSuccess: (res) => {
@@ -632,6 +706,10 @@ export function startApp({ api }) {
       case 'signout':
         signOut();
         break;
+      case 'sports':
+        stopSpeaking();
+        showSports({ force: true });
+        break;
     }
   }
 
@@ -695,6 +773,11 @@ export function startApp({ api }) {
         e.preventDefault();
         onClick({ target: { closest: () => ({ dataset: { action: 'edit-cancel' } }) } });
       }
+    });
+    $('#view-sports').addEventListener('click', (e) => {
+      const card = e.target.closest('[data-sport]');
+      if (card) chooseSport(card.dataset.sport);
+      else if (e.target.closest('[data-action="signout"]')) signOut();
     });
     $('#toggle-bulk').addEventListener('click', () => toggleBulk($('#bulk').hidden));
     $('#bulk-add').addEventListener('click', () => addNames(parseNames($('#bulk-input').value), { source: 'bulk' }));
@@ -833,8 +916,9 @@ export function startApp({ api }) {
   bindEvents();
   api.auth.onChange((user) => {
     ui.user = user;
-    if (user) enterApp();
-    else if (sessionId) {
+    if (user) {
+      if (currentView === 'auth' || currentView === 'loading') showSports({ force: true });
+    } else if (sessionId || currentView === 'sports') {
       teardown();
       show('auth');
     }
@@ -843,7 +927,7 @@ export function startApp({ api }) {
     .getUser()
     .then((user) => {
       ui.user = user;
-      return user ? enterApp() : show('auth');
+      return user ? showSports({ force: currentView === 'loading' }) : show('auth');
     })
     .catch(() => show('auth'));
 }

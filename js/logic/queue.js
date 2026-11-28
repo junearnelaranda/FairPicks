@@ -184,6 +184,32 @@ export function teammateCounter(matches) {
   return (a, b) => counts.get(key(a, b)) || 0;
 }
 
+/**
+ * Wins and losses per player, counted from finished matches with a recorded
+ * winner. Returns Map(session_player_id → { wins, losses }).
+ */
+export function winLossRecord(history) {
+  const rec = new Map();
+  for (const m of history || []) {
+    if (m.status !== 'finished' || (m.winner !== 'A' && m.winner !== 'B')) continue;
+    for (const p of m.players || []) {
+      const r = rec.get(p.session_player_id) || { wins: 0, losses: 0 };
+      if (p.team === m.winner) r.wins++;
+      else r.losses++;
+      rec.set(p.session_player_id, r);
+    }
+  }
+  return rec;
+}
+
+/** The team ahead on score ('A' or 'B'), or null when tied or not scored. */
+export function scoreLeader(match) {
+  if (!match?.scoring_enabled) return null;
+  const a = match.score_a ?? 0;
+  const b = match.score_b ?? 0;
+  return a > b ? 'A' : b > a ? 'B' : null;
+}
+
 /** Team name lists for a match: { A: ['June', 'Mark'], B: [...] }. */
 export function teamNames(match) {
   const byTeam = { A: [], B: [] };

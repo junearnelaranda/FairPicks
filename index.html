@@ -96,16 +96,66 @@
     </main>
   </div>
 
-  <!-- App -->
-  <div id="view-app" hidden>
-    <header class="app-header">
+  <!-- Sports: the opening screen after sign-in -->
+  <div id="view-sports" class="sports-view" hidden>
+    <header class="app-header sports-header">
       <div class="brand">
         <span class="logo" aria-hidden="true"><span class="logo__bar"></span><span class="logo__bar"></span></span>
         <div>
-          <h1 class="brand__name">Fair<span>Picks</span></h1>
+          <div class="brand__name">Fair<span>Picks</span></div>
           <div class="brand__tagline">Everyone gets a turn.</div>
         </div>
       </div>
+      <div class="header-tools">
+        <span id="sports-organizer" class="organizer"></span>
+        <button class="btn btn--sm btn--quiet" data-action="signout">Sign out</button>
+      </div>
+    </header>
+
+    <main class="sports" aria-labelledby="sports-title">
+      <p class="eyebrow">Open play</p>
+      <h1 id="sports-title" class="sports__title">What are we playing today?</h1>
+      <p class="sports__lead muted">Pick a sport to run a fair rotation. More sports are on the way.</p>
+
+      <ul class="sport-grid" role="list">
+        <li>
+          <button class="sport-card sport-card--ready" data-sport="pickleball">
+            <span class="sport-card__art" aria-hidden="true">
+              <svg viewBox="0 0 64 64" width="56" height="56" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="7" width="26" height="32" rx="12" transform="rotate(-30 22 23)" />
+                <path d="m31 37 9 15" stroke-width="5" />
+                <circle cx="47" cy="22" r="9" />
+                <circle cx="44" cy="19" r="1.4" fill="currentColor" stroke="none" />
+                <circle cx="50" cy="20" r="1.4" fill="currentColor" stroke="none" />
+                <circle cx="46" cy="25" r="1.4" fill="currentColor" stroke="none" />
+                <circle cx="51" cy="26" r="1.4" fill="currentColor" stroke="none" />
+              </svg>
+            </span>
+            <span class="sport-card__name">Pickleball</span>
+            <span class="sport-card__meta">Singles &amp; doubles · up to 2 courts</span>
+            <span class="sport-card__badge sport-card__badge--ready">Ready</span>
+          </button>
+        </li>
+        <li><button class="sport-card" data-sport="badminton" aria-describedby="building-note"><span class="sport-card__art sport-card__emoji" aria-hidden="true">🏸</span><span class="sport-card__name">Badminton</span><span class="sport-card__badge">Building</span></button></li>
+        <li><button class="sport-card" data-sport="tennis" aria-describedby="building-note"><span class="sport-card__art sport-card__emoji" aria-hidden="true">🎾</span><span class="sport-card__name">Tennis</span><span class="sport-card__badge">Building</span></button></li>
+        <li><button class="sport-card" data-sport="table tennis" aria-describedby="building-note"><span class="sport-card__art sport-card__emoji" aria-hidden="true">🏓</span><span class="sport-card__name">Table tennis</span><span class="sport-card__badge">Building</span></button></li>
+        <li><button class="sport-card" data-sport="volleyball" aria-describedby="building-note"><span class="sport-card__art sport-card__emoji" aria-hidden="true">🏐</span><span class="sport-card__name">Volleyball</span><span class="sport-card__badge">Building</span></button></li>
+        <li><button class="sport-card" data-sport="basketball" aria-describedby="building-note"><span class="sport-card__art sport-card__emoji" aria-hidden="true">🏀</span><span class="sport-card__name">Basketball</span><span class="sport-card__badge">Building</span></button></li>
+      </ul>
+      <p id="building-note" class="hint sports__note">Sports marked <strong>Building</strong> aren’t ready yet.</p>
+    </main>
+  </div>
+
+  <!-- App -->
+  <div id="view-app" hidden>
+    <header class="app-header">
+      <button class="brand brand--button" data-action="sports" title="Back to all sports" aria-label="FairPicks — back to all sports">
+        <span class="logo" aria-hidden="true"><span class="logo__bar"></span><span class="logo__bar"></span></span>
+        <div>
+          <span class="brand__name">Fair<span>Picks</span></span>
+          <div class="brand__tagline">Pickleball · All sports</div>
+        </div>
+      </button>
       <div class="session-bar">
         <label class="sr-only" for="session-select">Current session (choose to switch)</label>
         <select id="session-select" class="session-select"></select>
@@ -123,6 +173,7 @@
     <div id="conn-banner" class="conn-banner" role="status" hidden></div>
 
     <main id="main" class="layout" tabindex="-1">
+      <h1 class="sr-only">FairPicks — Pickleball</h1>
       <section id="summary" class="summary" aria-label="Session summary"></section>
 
       <div id="courts" class="courts courts--1"></div>

@@ -23,6 +23,7 @@ Open **SQL Editor** in the Supabase dashboard. Paste in each of these files, **i
 4. `supabase/migrations/20261128000004_remove_all_players.sql`: the "Remove all" action
 5. `supabase/migrations/20261128000005_two_courts.sql`: 1 or 2 courts per session
 6. `supabase/migrations/20261128000006_pass_player.sql`: the "Pass" action
+7. `supabase/migrations/20261128000007_match_winner.sql`: who won each match (win–loss record)
 
 *(If you use the Supabase CLI, `supabase link` then `supabase db push` runs the same files.)*
 
@@ -79,6 +80,8 @@ To publish changes, run the build script again, open the project, choose **Creat
 ## How it works
 
 ### The flow
+After signing in, the organizer picks a sport. **Pickleball** is ready. Badminton, tennis, table tennis, volleyball and basketball are shown as **Building**. Tap the FairPicks logo to come back to the sports screen.
+
 **Add players → choose format → Pick Next Match → Start Match → (optional scoring) → End Match & Announce Next**
 
 | State | Main button |
@@ -108,7 +111,10 @@ To publish changes, run the build script again, open the project, choose **Creat
 - Going back to 1 court drops a Court 2 preview, but is refused while a match is being played on Court 2.
 
 ### Scoring
-Choose **With Scoring** or **Without Scoring** before each match. Scores never go below zero. Without scoring, the match stores empty scores and shows "No scoring used". It is never treated as 0–0. You can end a match at any time, with no winner or target score required.
+Choose **With Scoring** or **Without Scoring** before each match. Scores never go below zero. Without scoring, the match stores empty scores and shows "No scoring used". It is never treated as 0–0. You can end a match at any time, with no target score required.
+
+### Winners and win–loss record
+**End Match** asks *"Who won?"*. Tap the winning team, or **No result**, or **Keep playing** to go back. With scoring on, the team ahead on score is highlighted. Each player's wins and losses appear in *Participation* (W–L) and are counted from match history, so Undo and Reset keep them correct. A wrong tap can be fixed with **Change** in Match history.
 
 ### Announcements
 After **End Match & Announce Next**, the next lineup appears on screen, for example *"Up next: June and Mark versus Larry and Emil."* It is read aloud if **Voice** is on (the header toggle, saved on this device). The voice plays only on the device that ended the match, and only once per lineup. Realtime updates and repeated clicks never make it speak twice. The next match's timer starts only when you press **Start Match**.
