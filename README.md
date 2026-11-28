@@ -24,6 +24,7 @@ Open **SQL Editor** in the Supabase dashboard. Paste in each of these files, **i
 5. `supabase/migrations/20261128000005_two_courts.sql`: 1 or 2 courts per session
 6. `supabase/migrations/20261128000006_pass_player.sql`: the "Pass" action
 7. `supabase/migrations/20261128000007_match_winner.sql`: who won each match (win–loss record)
+8. `supabase/migrations/20261128000008_reorder_waiting.sql`: drag to reorder the waiting line
 
 *(If you use the Supabase CLI, `supabase link` then `supabase db push` runs the same files.)*
 
@@ -92,7 +93,7 @@ After signing in, the organizer picks a sport. **Pickleball** is ready. Badminto
 | Match on court | **End Match & Announce Next** |
 
 ### Fair rotation rules
-- The line follows the order names were entered. Before the first match starts you can reorder it with ↑/↓.
+- The line follows the order names were entered. You can change the waiting line at any time: drag a player's number (mouse or finger), or focus it and press ↑/↓. Players on court, in a preview, or paused are not moved.
 - **Pick** takes the first 2 (singles) or 4 (doubles) available players. It never draws at random from the whole roster.
 - Sides and teams are randomized. In doubles, FairPicks picks the team split that repeats past teammates the least. This changes *teams*, never *who* plays.
 - After a match, its players go to the back of the line in their original relative order. Winners and losers rotate the same way.

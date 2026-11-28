@@ -292,6 +292,25 @@ export function createFakeApi({ rng = Math.random, now = () => Date.now(), laten
       return reply(id);
     }),
 
+    // Mirrors reorder_waiting: waiting players swap among their own positions.
+    reorderWaiting: op('reorderWaiting', (id, ids) => {
+      const waiting = sessionPlayers(id)
+        .filter((p) => p.status === 'active' && !isBusy(p))
+        .sort((a, b) => a.queue_position - b.queue_position);
+      const same =
+        ids.length === waiting.length &&
+        new Set(ids).size === ids.length &&
+        ids.every((x) => waiting.some((p) => p.id === x));
+      if (!same) throw new Error('The line changed on another device. Showing the latest order — please try again.');
+      if (ids.every((x, i) => waiting[i].id === x)) return reply(id);
+      const positions = waiting.map((p) => p.queue_position);
+      ids.forEach((spId, i) => {
+        db.players.find((p) => p.id === spId).queue_position = positions[i];
+      });
+      touch(id);
+      return reply(id);
+    }),
+
     setCourts: op('setCourts', (id, count) => {
       const s = sess(id);
       if (![1, 2].includes(count)) throw new Error('Choose 1 or 2 courts.');

@@ -16,6 +16,7 @@ import {
   matchOnCourt,
   teamNames,
   scoreLeader,
+  deriveRoster,
 } from './logic/queue.js';
 import { formatDuration, plural } from './logic/format.js';
 
@@ -452,15 +453,166 @@ export function startApp({ api }) {
     if (open) $('#bulk-input').focus();
   }
 
-  async function movePlayer(id, dir) {
-    const order = [...state().players].sort((a, b) => a.queue_position - b.queue_position).map((p) => p.id);
+  /** IDs of waiting players in line order (what the drag list shows). */
+  function waitingIds() {
+    const s = state();
+    return deriveRoster(s.players, s.open_matches)
+      .filter((p) => p.display === 'waiting')
+      .map((p) => p.id);
+  }
+
+  /**
+   * Saves a new waiting-line order. While it saves, the list keeps showing the
+   * order the organizer dropped (no jump back), then shows the server's answer.
+   */
+  async function saveOrder(order, focusId) {
+    ui.holdQueue = true;
+    try {
+      await perform('reorder', () => api.reorderWaiting(sessionId, order));
+    } finally {
+      ui.holdQueue = false;
+      render();
+      if (focusId) requestAnimationFrame(() => document.querySelector(`[data-drag="${focusId}"]`)?.focus());
+    }
+  }
+
+  /** Keyboard: move one place up (-1) or down (+1). */
+  function movePlayer(id, dir) {
+    if (ui.pending.has('reorder')) return;
+    const order = waitingIds();
     const i = order.indexOf(id);
     const j = i + dir;
     if (i < 0 || j < 0 || j >= order.length) return;
     [order[i], order[j]] = [order[j], order[i]];
-    await perform('reorder', () => api.reorder(sessionId, order));
-    // Keep keyboard focus on the moved player's button.
-    requestAnimationFrame(() => document.querySelector(`[data-action="move:${id}:${dir}"]`)?.focus());
+    const s = state();
+    const name = s.players.find((p) => p.id === id)?.name;
+    // Move the card right away so the change is visible before the save returns.
+    const li = document.querySelector(`#queue li[data-id="${id}"]`);
+    const other = document.querySelector(`#queue li[data-id="${order[i]}"]`);
+    if (li && other) (dir < 0 ? other.before(li) : other.after(li));
+    renumber();
+    toastPolite(`${name} moved to number ${j + 1}.`);
+    saveOrder(order, id);
+  }
+
+  // Screen-reader friendly status without a visible toast for every key press.
+  function toastPolite(text) {
+    const live = $('#queue-live');
+    if (live) live.textContent = text;
+  }
+
+  /** Updates the visible numbers in the waiting list to match the DOM order. */
+  function renumber() {
+    document.querySelectorAll('#queue .players--sortable > li').forEach((li, i) => {
+      const pos = li.querySelector('.pos');
+      if (pos) pos.textContent = String(i + 1);
+    });
+  }
+
+  // ------------------------------------------------------------- dragging --
+  // Pointer events cover mouse, touch and pen. The card follows the pointer
+  // and neighbours swap as it crosses their middle.
+  function initDrag() {
+    const queue = $('#queue');
+    let drag = null;
+
+    const listIds = (list) => [...list.children].map((li) => li.dataset.id);
+
+    queue.addEventListener('pointerdown', (e) => {
+      const handle = e.target.closest('[data-drag]');
+      if (!handle || (e.pointerType === 'mouse' && e.button !== 0) || ui.pending.has('reorder')) return;
+      const li = handle.closest('li');
+      const list = li?.parentElement;
+      if (!list?.classList.contains('players--sortable')) return;
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      drag = {
+        id: handle.dataset.drag,
+        li,
+        list,
+        handle,
+        pointerId: e.pointerId,
+        anchorY: e.clientY,
+        moved: false,
+        before: listIds(list),
+        gap: parseFloat(getComputedStyle(list).rowGap) || 0,
+      };
+      ui.dragging = true;
+      li.classList.add('player--dragging');
+      list.classList.add('players--active');
+    });
+
+    queue.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      e.preventDefault();
+      const { li, list, gap } = drag;
+      if (Math.abs(e.clientY - drag.anchorY) > 3) drag.moved = true;
+      // Swap past neighbours whose middle the pointer has crossed.
+      for (;;) {
+        const next = li.nextElementSibling;
+        const prev = li.previousElementSibling;
+        if (next) {
+          const r = next.getBoundingClientRect();
+          if (e.clientY > r.top + r.height / 2) {
+            list.insertBefore(next, li);
+            drag.anchorY += r.height + gap;
+            continue;
+          }
+        }
+        if (prev) {
+          const r = prev.getBoundingClientRect();
+          if (e.clientY < r.top + r.height / 2) {
+            list.insertBefore(li, prev);
+            drag.anchorY -= r.height + gap;
+            continue;
+          }
+        }
+        break;
+      }
+      li.style.transform = `translateY(${e.clientY - drag.anchorY}px)`;
+      renumber();
+      autoScroll(e.clientY);
+    });
+
+    const finish = (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const { li, list, id, before } = drag;
+      drag = null;
+      ui.dragging = false;
+      li.style.transform = '';
+      li.classList.remove('player--dragging');
+      list.classList.remove('players--active');
+      const after = listIds(list);
+      if (e.type === 'pointercancel' || after.join() === before.join()) {
+        render();
+        return;
+      }
+      const s = state();
+      toastPolite(`${s.players.find((p) => p.id === id)?.name} moved to number ${after.indexOf(id) + 1}.`);
+      saveOrder(after, null);
+    };
+    queue.addEventListener('pointerup', finish);
+    queue.addEventListener('pointercancel', finish);
+
+    // Keyboard on a focused handle.
+    queue.addEventListener('keydown', (e) => {
+      const handle = e.target.closest?.('[data-drag]');
+      if (!handle) return;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        movePlayer(handle.dataset.drag, e.key === 'ArrowUp' ? -1 : 1);
+      }
+    });
+  }
+
+  // While dragging near the top/bottom edge, scroll the page or the players card.
+  function autoScroll(y) {
+    const card = $('#players-card');
+    const scroller = card.scrollHeight > card.clientHeight + 4 ? card : document.scrollingElement;
+    const rect = scroller === card ? card.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+    const edge = 60;
+    if (y < rect.top + edge) scroller.scrollTop -= 12;
+    else if (y > rect.bottom - edge) scroller.scrollTop += 12;
   }
 
   async function removePlayer(id) {
@@ -672,9 +824,6 @@ export function startApp({ api }) {
       case 'remove-all':
         removeAllPlayers();
         break;
-      case 'move':
-        movePlayer(a, Number(b));
-        break;
       case 'dup-add':
         addNames(ui.dupNames, { source: ui.dupSource, force: true });
         break;
@@ -774,6 +923,7 @@ export function startApp({ api }) {
         onClick({ target: { closest: () => ({ dataset: { action: 'edit-cancel' } }) } });
       }
     });
+    initDrag();
     $('#view-sports').addEventListener('click', (e) => {
       const card = e.target.closest('[data-sport]');
       if (card) chooseSport(card.dataset.sport);
@@ -871,7 +1021,8 @@ export function startApp({ api }) {
     setHTML($('#courts'), C.courtCards(s, ui));
     setHTML($('#court-count'), C.courtsSelector(s, ui));
     setHTML($('#format'), C.formatSelector(s, ui));
-    setHTML($('#queue'), C.queueList(s, ui));
+    // Never rebuild the list under a finger mid-drag, or while a drop is saving.
+    if (!ui.dragging && !ui.holdQueue) setHTML($('#queue'), C.queueList(s, ui));
     setHTML($('#stats'), C.participation(s));
     setHTML($('#history'), C.history(s, ui));
     $('#history-count').textContent = s.history.length;

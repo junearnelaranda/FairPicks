@@ -132,6 +132,7 @@ export function createSupabaseApi({ url, anonKey }) {
     removePlayer: (id) => rpc('remove_player', { p_session_player: id }),
     removeAllPlayers: (sessionId) => rpc('remove_all_players', { p_session: sessionId }),
     setPaused: (id, paused) => rpc('set_player_paused', { p_session_player: id, p_paused: paused }),
+    reorderWaiting: (sessionId, ids) => rpc('reorder_waiting', { p_session: sessionId, p_ordered: ids }),
     reorder: (sessionId, ids) => rpc('reorder_queue', { p_session: sessionId, p_ordered: ids }),
     setFormat: (sessionId, format) => rpc('set_upcoming_format', { p_session: sessionId, p_format: format }),
     setCourts: (sessionId, count) => rpc('set_court_count', { p_session: sessionId, p_count: count }),

@@ -500,6 +500,42 @@ test('scoreLeader follows the score and ignores ties', () => {
   eq(scoreLeader({ scoring_enabled: false, score_a: null, score_b: null }), null);
 });
 
+// --- Reorder the waiting line (drag and drop) -------------------------------
+
+test('reorderWaiting works mid-session and changes who is Up Next', async () => {
+  const api = createFakeApi({ rng: seeded(14) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D', 'E', 'F'], 'singles');
+  let { state } = await api.pick(id);
+  state = (await api.start(state.open_match.id, false)).state; // A, B on court
+  eq(queueNames(state), ['C', 'D', 'E', 'F']);
+  const ids = (n) => n.map((x) => state.players.find((p) => p.name === x).id);
+  ({ state } = await api.reorderWaiting(id, ids(['F', 'C', 'E', 'D'])));
+  eq(queueNames(state), ['F', 'C', 'E', 'D']);
+  eq(selectNextIds(state.players, state.open_matches, 'singles').map((x) => state.players.find((p) => p.id === x).name), ['F', 'C']);
+  // On-court players keep their positions; after the match they go to the back.
+  ({ state } = await api.end(state.open_match.id));
+  eq(onCourt(state), ['C', 'F']);
+  eq(queueNames(state), ['E', 'D', 'A', 'B']);
+});
+
+test('reorderWaiting rejects a stale or partial list and leaves busy players alone', async () => {
+  const api = createFakeApi({ rng: seeded(15) });
+  const id = await newSession(api, ['A', 'B', 'C', 'D', 'E'], 'singles');
+  let { state } = await api.pick(id); // A, B previewed
+  const before = state.players.map((p) => [p.name, p.queue_position]);
+  const idOf = (n) => state.players.find((p) => p.name === n).id;
+  let threw = false;
+  try { await api.reorderWaiting(id, [idOf('E'), idOf('C')]); } catch { threw = true; }
+  assert(threw, 'missing a waiting player');
+  threw = false;
+  try { await api.reorderWaiting(id, [idOf('A'), idOf('C'), idOf('D'), idOf('E')]); } catch { threw = true; }
+  assert(threw, 'includes a previewed player');
+  eq((await api.getState(id)).players.map((p) => [p.name, p.queue_position]), before, 'nothing changed');
+  ({ state } = await api.reorderWaiting(id, [idOf('E'), idOf('D'), idOf('C')]));
+  eq(queueNames(state), ['E', 'D', 'C']);
+  eq(onCourt(state), ['A', 'B'], 'preview untouched');
+});
+
 // --- Runner ----------------------------------------------------------------
 export async function run(log = console.log) {
   let passed = 0, failed = 0;

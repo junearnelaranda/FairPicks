@@ -303,13 +303,20 @@ export function courtCards(state, ui) {
 // ---------------------------------------------------------------------------
 // Queue list
 // ---------------------------------------------------------------------------
-function playerCard(p, { state, ui, upNext, canReorder, index, total, multi }) {
+function playerCard(p, { state, ui, upNext, canDrag, multi }) {
   const editing = ui.editingId === p.id;
   const isBusy = p.display === 'selected' || p.display === 'playing';
   const pos =
-    p.display === 'waiting'
-      ? `<span class="pos" aria-label="Queue position ${p.position}">${p.position}</span>`
-      : `<span class="pos pos--none" aria-hidden="true">${icons[STATUS_ICON[p.display]](16)}</span>`;
+    p.display !== 'waiting'
+      ? `<span class="pos pos--none" aria-hidden="true">${icons[STATUS_ICON[p.display]](16)}</span>`
+      : canDrag && !editing
+        ? `<button type="button" class="drag-handle" data-drag="${p.id}" aria-roledescription="sortable"
+             aria-label="${esc(p.name)}, number ${p.position} in line. Drag, or press the up and down arrow keys, to move."
+             title="Drag to move ${esc(p.name)}" ${ui.pending.has('reorder') ? 'aria-disabled="true"' : ''}>
+             <span class="drag-handle__grip" aria-hidden="true">${icons.grip(16)}</span>
+             <span class="pos" aria-hidden="true">${p.position}</span>
+           </button>`
+        : `<span class="pos" aria-label="Queue position ${p.position}">${p.position}</span>`;
 
   const name = editing
     ? `<form class="edit-form" data-form="rename" data-id="${p.id}">
@@ -323,12 +330,6 @@ function playerCard(p, { state, ui, upNext, canReorder, index, total, multi }) {
   const actions = editing
     ? ''
     : `<div class="player__actions">
-        ${
-          canReorder
-            ? `<button class="btn btn--icon btn--quiet btn--sm" data-action="move:${p.id}:-1" aria-label="Move ${esc(p.name)} up" ${index === 0 ? 'disabled' : ''}>${icons.up(16)}</button>
-               <button class="btn btn--icon btn--quiet btn--sm" data-action="move:${p.id}:1" aria-label="Move ${esc(p.name)} down" ${index === total - 1 ? 'disabled' : ''}>${icons.down(16)}</button>`
-            : ''
-        }
         <button class="btn btn--icon btn--quiet btn--sm" data-action="edit:${p.id}" aria-label="Edit ${esc(p.name)}">${icons.edit(16)}</button>
         ${
           isBusy
@@ -368,7 +369,6 @@ export function queueList(state, ui) {
   // "Up Next" marks who the next free court would take; none if every court is busy.
   const freeCourt = Array.from({ length: courts }, (_, i) => i + 1).some((c) => !matchOnCourt(state.open_matches, c));
   const nextIds = freeCourt ? new Set(selectNextIds(state.players, state.open_matches, format)) : new Set();
-  const canReorder = !state.has_started && !state.open_matches.length && roster.length > 1;
 
   if (!roster.length) {
     return `<p class="muted empty-line">No one in line yet. Added players appear here in the order you enter them.</p>`;
@@ -377,21 +377,19 @@ export function queueList(state, ui) {
   const waiting = roster.filter((p) => p.display === 'waiting');
   const court = roster.filter((p) => p.display === 'selected' || p.display === 'playing');
   const paused = roster.filter((p) => p.display === 'paused');
-  const ordered = canReorder ? roster : null;
+  const canDrag = waiting.length > 1;
 
   const section = (title, list, opts = {}) =>
     list.length
       ? `<h3 class="list-title">${title} <span class="count">${list.length}</span></h3>
-         <ol class="players" ${opts.start ? '' : 'role="list"'}>
+         <ol class="players${opts.sortable ? ' players--sortable' : ''}" ${opts.start ? '' : 'role="list"'}>
            ${list
              .map((p) =>
                playerCard(p, {
                  state,
                  ui,
                  upNext: nextIds.has(p.id),
-                 canReorder,
-                 index: ordered ? ordered.indexOf(p) : 0,
-                 total: ordered ? ordered.length : 0,
+                 canDrag,
                  multi: courts > 1,
                }),
              )
@@ -410,9 +408,9 @@ export function queueList(state, ui) {
 
   return `${removeAll}
     ${section('On court', court)}
-    ${section('Waiting line', waiting, { start: true }) || '<h3 class="list-title">Waiting line <span class="count">0</span></h3><p class="muted empty-line">Everyone is on court or paused.</p>'}
+    ${section('Waiting line', waiting, { start: true, sortable: canDrag }) || '<h3 class="list-title">Waiting line <span class="count">0</span></h3><p class="muted empty-line">Everyone is on court or paused.</p>'}
     ${section('Paused', paused)}
-    ${canReorder ? '<p class="hint">You can reorder the line until the first match starts.</p>' : ''}`;
+    ${canDrag ? '<p class="hint">Drag a number to change the order of the waiting line. Players on court are not affected.</p>' : ''}`;
 }
 
 // ---------------------------------------------------------------------------
